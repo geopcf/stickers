@@ -1,0 +1,1008 @@
+export type Format = '1:1' | '4:5' | '9:16'
+/** Signature de bas de visuel : section PCF ou cartographe encarté. */
+export type Identity = 'pcf' | 'cartographe'
+/** Alignement horizontal d'un texte dans la zone de contenu. */
+export type TextAlign = 'left' | 'center' | 'right'
+export type TextBackground =
+  | 'black'
+  | 'cream'
+  | 'sand'
+  | 'navy'
+  | 'red'
+  | 'orange'
+  | 'teal'
+
+export const TEXT_BACKGROUND_OPTIONS: {
+  value: TextBackground
+  label: string
+  color: string
+}[] = [
+  { value: 'black', label: 'Noir', color: '#0B0B0B' },
+  { value: 'cream', label: 'Crème', color: '#F4F1EA' },
+  { value: 'sand', label: 'Sable', color: '#E7D3BC' },
+  { value: 'navy', label: 'Bleu nuit', color: '#1F2E50' },
+  { value: 'red', label: 'Rouge', color: '#E30613' },
+  { value: 'orange', label: 'Orange', color: '#F4971C' },
+  { value: 'teal', label: 'Bleu-vert', color: '#138277' },
+]
+
+export interface TextTransform {
+  x: number
+  y: number
+  scale: number
+}
+
+export interface Design {
+  title: string
+  subtitle: string
+  note: string
+  format: Format
+  identity: Identity
+  highlightTitle: boolean
+  highlightSubtitle: boolean
+  highlightNote: boolean
+  uppercaseTitle: boolean
+  uppercaseSubtitle: boolean
+  uppercaseNote: boolean
+  shadowTitle: boolean
+  shadowSubtitle: boolean
+  shadowNote: boolean
+  alignTitle: TextAlign
+  alignSubtitle: TextAlign
+  alignNote: TextAlign
+  titleBackground: TextBackground
+  subtitleBackground: TextBackground
+  noteBackground: TextBackground
+  titleTransform: TextTransform
+  subtitleTransform: TextTransform
+  noteTransform: TextTransform
+}
+
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface RenderResult {
+  titleBox: Box | null
+  subtitleBox: Box | null
+  noteBox: Box | null
+  titleMaxScale: number
+  subtitleMaxScale: number
+  noteMaxScale: number
+}
+
+export interface RenderAssets {
+  background?: HTMLImageElement | null
+  logo?: HTMLImageElement | null
+  logo2?: HTMLImageElement | null
+}
+
+export interface RenderOptions {
+  selected?: 'title' | 'subtitle' | 'note' | null
+  showGuides?: boolean
+  /** Fond uni : le voile sombre n'est posé que si un texte est nu. */
+  plainBackground?: boolean
+}
+
+export const DIMENSIONS: Record<Format, { width: number; height: number }> = {
+  '1:1': { width: 1080, height: 1080 },
+  '4:5': { width: 1080, height: 1350 },
+  '9:16': { width: 1080, height: 1920 },
+}
+
+/** Marge de sécurité pour le déplacement libre des textes. */
+export const SAFE_MARGIN = 24
+
+// Charte graphique — rouge PCF, crème, sable, bleu nuit, orange et bleu-vert.
+const RED = '#E30613'
+const LIGHT = '#F4F1EA'
+const SAND = '#E7D3BC'
+const NIGHT = '#1F2E50'
+const ORANGE = '#F4971C'
+const TEAL = '#138277'
+/** Noir légèrement translucent : les visuels respirent sous les aplats. */
+const PANEL = 'rgba(11, 11, 11, 0.9)'
+
+const TITLE_FAMILY = 'Impact, "Anton", "Arial Narrow", sans-serif'
+const SUBTITLE_FAMILY = TITLE_FAMILY
+const UI_FAMILY = '"Inter", system-ui, sans-serif'
+
+/** Couleurs des aplats posés derrière le titre et le sous-titre. */
+const TEXT_BACKGROUND_MAP: Record<
+  TextBackground,
+  { fill: string; text: string }
+> = {
+  black: { fill: PANEL, text: LIGHT },
+  cream: { fill: LIGHT, text: '#0B0B0B' },
+  sand: { fill: SAND, text: NIGHT },
+  navy: { fill: NIGHT, text: LIGHT },
+  red: { fill: RED, text: LIGHT },
+  orange: { fill: ORANGE, text: NIGHT },
+  teal: { fill: TEAL, text: LIGHT },
+}
+
+const EMAIL = 'section.briesenart@seineetmarne.pcf.fr'
+const CARTOGRAPHE_CAPTION = 'Cartographe encarté'
+
+const FOOTER_SIZE = 26
+
+const CONTENT_X = 84
+const CONTENT_TOP = 64
+
+// Logo de la section + email, posés directement sur le bas du visuel.
+const LOGO_AREA_HEIGHT = 320
+const LOGO_WIDTH = 296
+const LOGO_RATIO_FALLBACK = 0.645
+
+// Fond de secours si le visuel choisi n'est pas encore chargé.
+const SUNBURST_RAYS = 30
+const SUNBURST_WIDTHS = [0.33, 0.24, 0.3, 0.21, 0.28, 0.23]
+
+const SUB_GAP = 24
+const SUB_LINE_HEIGHT = 1.35
+const SUB_PAD_X = 28
+const SUB_PAD_Y = 14
+
+const NOTE_GAP = 14
+const NOTE_PAD_X = 18
+const NOTE_PAD_Y = 8
+/** Lignes de note autorisées selon la hauteur du format. */
+const NOTE_MAX_LINES: Record<Format, number> = {
+  '1:1': 3,
+  '4:5': 4,
+  '9:16': 6,
+}
+
+const TITLE_LINE_HEIGHT = 0.98
+const TITLE_PAD_X = 36
+const TITLE_PAD_Y = 20
+/** Nombre de lignes de titre autorisées, plus généreux sur les formats hauts. */
+const TITLE_MAX_LINES: Record<Format, number> = {
+  '1:1': 9,
+  '4:5': 10,
+  '9:16': 14,
+}
+/** Léger chevauchement entre les lignes du titre. */
+const TITLE_LINE_GAP = -10
+/** Angles alternés (degrés) pour un empilement légèrement désaxé. */
+const TITLE_ROTATIONS = [-1.2, 1, -0.8, 1.3]
+
+type Ctx = CanvasRenderingContext2D & { letterSpacing?: string }
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max)
+}
+
+/** Apostrophe typographique pour un rendu plus soigné en capitales. */
+function smartApostrophes(text: string) {
+  return text.replace(/'/g, '’')
+}
+
+/**
+ * Casse d'un texte : MAJUSCULES si demandé, sinon minuscules avec une
+ * majuscule à la première lettre.
+ */
+function textInCase(text: string, uppercase: boolean) {
+  if (uppercase) return text.toUpperCase()
+
+  const lower = text.toLowerCase()
+  const first = lower.search(/\p{L}/u)
+  if (first < 0) return lower
+  return (
+    lower.slice(0, first) +
+    lower.charAt(first).toUpperCase() +
+    lower.slice(first + 1)
+  )
+}
+
+function setFont(
+  ctx: Ctx,
+  size: number,
+  weight: number,
+  family: string,
+  trackingEm = 0,
+) {
+  ctx.font = `${weight} ${size}px ${family}`
+  ctx.letterSpacing = trackingEm ? `${size * trackingEm}px` : '0px'
+}
+
+function fillRoundedRect(
+  ctx: Ctx,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
+  ctx.beginPath()
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, width, height, radius)
+  } else {
+    ctx.rect(x, y, width, height)
+  }
+  ctx.fill()
+}
+
+/** Rayons rouges sur fond crème, d'après `images/avatar.jpg`. */
+function drawSunburst(ctx: Ctx, cx: number, cy: number, radius: number) {
+  const step = (Math.PI * 2) / SUNBURST_RAYS
+
+  ctx.save()
+  ctx.fillStyle = LIGHT
+  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2)
+
+  ctx.fillStyle = RED
+  for (let i = 0; i < SUNBURST_RAYS; i += 1) {
+    const angle = -Math.PI / 2 + i * step
+    const half = step * SUNBURST_WIDTHS[i % SUNBURST_WIDTHS.length]
+    ctx.beginPath()
+    ctx.moveTo(cx, cy)
+    ctx.lineTo(
+      cx + Math.cos(angle - half) * radius,
+      cy + Math.sin(angle - half) * radius,
+    )
+    ctx.lineTo(
+      cx + Math.cos(angle + half) * radius,
+      cy + Math.sin(angle + half) * radius,
+    )
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+/** Recadre le visuel en « cover » sur tout le canvas. */
+function drawCover(
+  ctx: Ctx,
+  image: HTMLImageElement,
+  width: number,
+  height: number,
+) {
+  const scale = Math.max(
+    width / image.naturalWidth,
+    height / image.naturalHeight,
+  )
+  const drawWidth = image.naturalWidth * scale
+  const drawHeight = image.naturalHeight * scale
+
+  ctx.drawImage(
+    image,
+    (width - drawWidth) / 2,
+    (height - drawHeight) / 2,
+    drawWidth,
+    drawHeight,
+  )
+}
+
+/** Voile sombre derrière les textes pour garantir leur lisibilité. */
+function drawScrim(
+  ctx: Ctx,
+  width: number,
+  height: number,
+  strong: boolean,
+) {
+  ctx.save()
+  ctx.fillStyle = strong ? 'rgba(11, 11, 11, 0.14)' : 'rgba(11, 11, 11, 0.08)'
+  ctx.fillRect(0, 0, width, height)
+  ctx.restore()
+}
+
+function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean)
+  if (words.length === 0) return []
+
+  const lines: string[] = []
+  let current = words[0]
+  for (let i = 1; i < words.length; i += 1) {
+    const candidate = `${current} ${words[i]}`
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate
+    } else {
+      lines.push(current)
+      current = words[i]
+    }
+  }
+  lines.push(current)
+  return lines
+}
+
+interface FitOptions {
+  maxWidth: number
+  maxHeight: number
+  minSize: number
+  maxSize: number
+  maxLines: number
+  lineHeight: number
+  weight: number
+  family: string
+  tracking?: number
+  paddingY?: number
+  gap?: number
+}
+
+interface FitResult {
+  size: number
+  lines: string[]
+}
+
+function measure(ctx: Ctx, text: string, size: number, options: FitOptions) {
+  setFont(ctx, size, options.weight, options.family, options.tracking)
+  const lines = wrapText(ctx, text, options.maxWidth)
+  const padding = (options.paddingY ?? 0) * 2
+  const height =
+    lines.length * (size * options.lineHeight + padding) +
+    Math.max(0, lines.length - 1) * (options.gap ?? 0)
+  const widest = lines.reduce(
+    (max, line) => Math.max(max, ctx.measureText(line).width),
+    0,
+  )
+  return { lines, height, widest }
+}
+
+/**
+ * Finds the largest font size at which the text still fits the given box.
+ * Binary search keeps the preview snappy even while typing.
+ */
+function fitText(ctx: Ctx, text: string, options: FitOptions): FitResult {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) return { size: options.minSize, lines: [] }
+
+  const fits = (size: number) => {
+    const result = measure(ctx, clean, size, options)
+    return (
+      result.lines.length <= options.maxLines &&
+      result.height <= options.maxHeight &&
+      result.widest <= options.maxWidth + 0.5
+    )
+  }
+
+  let low = options.minSize
+  let high = options.maxSize
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2)
+    if (fits(mid)) low = mid
+    else high = mid
+  }
+
+  return { size: low, lines: measure(ctx, clean, low, options).lines }
+}
+
+function drawSelectionBox(ctx: Ctx, box: Box, label: string) {
+  const pad = 10
+  const x = box.x - pad
+  const y = box.y - pad
+  const width = box.width + pad * 2
+  const height = box.height + pad * 2
+
+  ctx.save()
+
+  ctx.setLineDash([10, 7])
+  ctx.lineWidth = 5
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)'
+  ctx.strokeRect(x, y, width, height)
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#FFFFFF'
+  ctx.strokeRect(x, y, width, height)
+  ctx.setLineDash([])
+
+  const handles: [number, number][] = [
+    [x, y],
+    [x + width, y],
+    [x, y + height],
+    [x + width, y + height],
+  ]
+  ctx.fillStyle = RED
+  ctx.strokeStyle = '#FFFFFF'
+  ctx.lineWidth = 2
+  for (const [handleX, handleY] of handles) {
+    ctx.fillRect(handleX - 5, handleY - 5, 10, 10)
+    ctx.strokeRect(handleX - 5, handleY - 5, 10, 10)
+  }
+
+  setFont(ctx, 18, 600, UI_FAMILY)
+  const text = label.toUpperCase()
+  const labelWidth = ctx.measureText(text).width
+  const labelX = Math.max(SAFE_MARGIN, x)
+  const labelY = Math.max(SAFE_MARGIN, y - 36)
+
+  ctx.fillStyle = RED
+  fillRoundedRect(ctx, labelX, labelY, labelWidth + 20, 26, 3)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, labelX + 10, labelY + 13)
+
+  ctx.restore()
+}
+
+/** Bord gauche d'un bloc de texte selon son alignement dans la zone de contenu. */
+function alignedLeft(
+  align: TextAlign,
+  blockWidth: number,
+  offsetX: number,
+  width: number,
+): number {
+  if (align === 'left') return CONTENT_X + offsetX
+  if (align === 'right') return width - CONTENT_X + offsetX - blockWidth
+  return width / 2 + offsetX - blockWidth / 2
+}
+
+export function renderDesign(
+  canvas: HTMLCanvasElement,
+  design: Design,
+  assets: RenderAssets = {},
+  options: RenderOptions = {},
+): RenderResult {
+  const { width, height } = DIMENSIONS[design.format]
+  const { background, logo, logo2 } = assets
+  const titleTheme = TEXT_BACKGROUND_MAP[design.titleBackground]
+  const subtitleTheme = TEXT_BACKGROUND_MAP[design.subtitleBackground]
+  const noteTheme = TEXT_BACKGROUND_MAP[design.noteBackground]
+
+  canvas.width = width
+  canvas.height = height
+
+  const ctx = canvas.getContext('2d') as Ctx | null
+  if (!ctx) {
+    return {
+      titleBox: null,
+      subtitleBox: null,
+      noteBox: null,
+      titleMaxScale: 2,
+      subtitleMaxScale: 2,
+      noteMaxScale: 2,
+    }
+  }
+
+  ctx.save()
+  ctx.clearRect(0, 0, width, height)
+
+  // Visuel de fond choisi dans le menu, ou fond de secours.
+  if (background && background.complete && background.naturalWidth > 0) {
+    drawCover(ctx, background, width, height)
+  } else {
+    drawSunburst(ctx, width / 2, height * 0.5, Math.hypot(width, height))
+  }
+
+  const hasSubtitle = design.subtitle.trim().length > 0
+  const hasNote = design.note.trim().length > 0
+
+  // Sur un fond uni, l'aplat de texte suffit à la lisibilité : on évite le
+  // voile sombre qui ternirait la couleur. Il reste posé si un texte est nu.
+  const plain = options.plainBackground ?? false
+  if (
+    !plain ||
+    !design.highlightTitle ||
+    (hasSubtitle && !design.highlightSubtitle) ||
+    (hasNote && !design.highlightNote)
+  ) {
+    drawScrim(ctx, width, height, !design.highlightTitle)
+  }
+
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  const contentTop = CONTENT_TOP
+  const contentBottom = height - LOGO_AREA_HEIGHT
+  const availableHeight = contentBottom - contentTop
+  const availableWidth = width - CONTENT_X * 2
+
+  let subtitleSize = 0
+  let subtitleLines: string[] = []
+  let subBaseTextWidth = 0
+  let subBaseTextHeight = 0
+  let subBaseWidth = 0
+  let subBaseHeight = 0
+
+  if (hasSubtitle) {
+    const subtitleText = smartApostrophes(
+      textInCase(design.subtitle, design.uppercaseSubtitle),
+    )
+    const subMaxWidth =
+      availableWidth - (design.highlightSubtitle ? SUB_PAD_X * 2 : 20)
+    const subtitleOptions: FitOptions = {
+      maxWidth: subMaxWidth,
+      maxHeight: Number.POSITIVE_INFINITY,
+      minSize: 22,
+      maxSize: 72,
+      maxLines: 1,
+      lineHeight: SUB_LINE_HEIGHT,
+      weight: 400,
+      family: SUBTITLE_FAMILY,
+      tracking: 0.06,
+    }
+
+    // On privilégie une seule ligne : le sous-titre rétrécit avant de passer à la ligne.
+    let subtitle = fitText(ctx, subtitleText, subtitleOptions)
+    for (const maxLines of [2, 3]) {
+      const measured = measure(ctx, subtitleText, subtitle.size, subtitleOptions)
+      const fitsOnOne =
+        subtitle.lines.length <= 1 && measured.widest <= subMaxWidth + 0.5
+      if (fitsOnOne) break
+      subtitle = fitText(ctx, subtitleText, { ...subtitleOptions, maxLines })
+    }
+
+    subtitleSize = subtitle.size
+    subtitleLines = subtitle.lines
+
+    setFont(ctx, subtitleSize, 400, SUBTITLE_FAMILY, 0.06)
+    subBaseTextWidth = subtitleLines.reduce(
+      (max, line) => Math.max(max, ctx.measureText(line).width),
+      0,
+    )
+    subBaseTextHeight = subtitleLines.length * subtitleSize * SUB_LINE_HEIGHT
+    if (design.highlightSubtitle) {
+      subBaseWidth = subBaseTextWidth + SUB_PAD_X * 2
+      subBaseHeight = subBaseTextHeight + SUB_PAD_Y * 2
+    } else {
+      subBaseWidth = subBaseTextWidth
+      subBaseHeight = subBaseTextHeight
+    }
+  }
+
+  // Note : texte secondaire, plus petit, sous le sous-titre.
+  let noteSize = 0
+  let noteLines: string[] = []
+  let noteBaseWidth = 0
+  let noteBaseHeight = 0
+  let noteBaseTextHeight = 0
+
+  if (hasNote) {
+    const noteText = smartApostrophes(
+      textInCase(design.note, design.uppercaseNote),
+    )
+    const noteMaxWidth =
+      availableWidth - (design.highlightNote ? NOTE_PAD_X * 2 : 20)
+    const note = fitText(ctx, noteText, {
+      maxWidth: noteMaxWidth,
+      maxHeight: availableHeight * 0.3,
+      minSize: 14,
+      maxSize: 40,
+      maxLines: NOTE_MAX_LINES[design.format],
+      lineHeight: SUB_LINE_HEIGHT,
+      weight: 500,
+      family: UI_FAMILY,
+      tracking: 0.04,
+    })
+
+    noteSize = note.size
+    noteLines = note.lines
+    setFont(ctx, noteSize, 500, UI_FAMILY, 0.04)
+    const noteTextWidth = noteLines.reduce(
+      (max, line) => Math.max(max, ctx.measureText(line).width),
+      0,
+    )
+    noteBaseTextHeight = noteLines.length * noteSize * SUB_LINE_HEIGHT
+    if (design.highlightNote) {
+      noteBaseWidth = noteTextWidth + NOTE_PAD_X * 2
+      noteBaseHeight = noteBaseTextHeight + NOTE_PAD_Y * 2
+    } else {
+      noteBaseWidth = noteTextWidth
+      noteBaseHeight = noteBaseTextHeight
+    }
+  }
+
+  const noteGap = hasNote ? (hasSubtitle ? NOTE_GAP : SUB_GAP) : 0
+  const reservedForSubtitle = hasSubtitle ? SUB_GAP + subBaseHeight : 0
+  const reservedForNote = hasNote ? noteGap + noteBaseHeight : 0
+  const titleAreaHeight =
+    availableHeight - reservedForSubtitle - reservedForNote
+
+  const titleBoxed = design.highlightTitle
+  const titlePadX = titleBoxed ? TITLE_PAD_X : 0
+  const titlePadY = titleBoxed ? TITLE_PAD_Y : 0
+  const titleGap = titleBoxed ? TITLE_LINE_GAP : 0
+  const titleInnerMaxWidth = availableWidth * 0.94 - titlePadX * 2
+
+  const title = fitText(
+    ctx,
+    smartApostrophes(textInCase(design.title, design.uppercaseTitle)),
+    {
+    maxWidth: titleInnerMaxWidth,
+    maxHeight: Math.max(120, titleAreaHeight),
+    minSize: 48,
+    maxSize: 320,
+    maxLines: TITLE_MAX_LINES[design.format],
+    lineHeight: TITLE_LINE_HEIGHT,
+    weight: 400,
+    family: TITLE_FAMILY,
+    paddingY: titlePadY,
+    gap: titleGap,
+  })
+
+  const titleLines = title.lines
+  const hasTitle = titleLines.length > 0
+  const titleBaseSize = title.size
+
+  // Même police et même taille pour toutes les lignes.
+  const titleBaseLineWidths = titleLines.map((line) => {
+    setFont(ctx, titleBaseSize, 400, TITLE_FAMILY)
+    return ctx.measureText(line).width
+  })
+  const titleBaseLineBoxHeight =
+    titleBaseSize * TITLE_LINE_HEIGHT + titlePadY * 2
+  const titleRotationAngles = titleLines.map((_, index) =>
+    titleBoxed
+      ? ((TITLE_ROTATIONS[index % TITLE_ROTATIONS.length] ?? 0) * Math.PI) / 180
+      : 0,
+  )
+  const titleBaseLineAabbs = titleLines.map((_, index) => {
+    const width = (titleBaseLineWidths[index] ?? 0) + titlePadX * 2
+    const height = titleBaseLineBoxHeight
+    const angle = titleRotationAngles[index] ?? 0
+    const cos = Math.abs(Math.cos(angle))
+    const sin = Math.abs(Math.sin(angle))
+    return {
+      width: width * cos + height * sin,
+      height: width * sin + height * cos,
+    }
+  })
+  const titleBaseGroupWidth = hasTitle
+    ? Math.max(...titleBaseLineAabbs.map((aabb) => aabb.width))
+    : 0
+  const titleBaseLineStep = titleBaseLineBoxHeight + titleGap
+  const titleBaseGroupTop = hasTitle
+    ? Math.min(
+        ...titleBaseLineAabbs.map(
+          (aabb, index) => index * titleBaseLineStep - aabb.height / 2,
+        ),
+      )
+    : 0
+  const titleBaseGroupBottom = hasTitle
+    ? Math.max(
+        ...titleBaseLineAabbs.map(
+          (aabb, index) => index * titleBaseLineStep + aabb.height / 2,
+        ),
+      )
+    : 0
+  const titleBaseGroupHeight = titleBaseGroupBottom - titleBaseGroupTop
+
+  const titleSubtitleGap = hasTitle && hasSubtitle ? SUB_GAP : 0
+
+  const groupHeight =
+    titleBaseGroupHeight +
+    (hasSubtitle ? titleSubtitleGap + subBaseHeight : 0) +
+    (hasNote ? noteGap + noteBaseHeight : 0)
+  const groupTop = contentTop + Math.max(0, (availableHeight - groupHeight) / 2)
+  const titleBaseCenterY = groupTop + titleBaseGroupHeight / 2
+  const subtitleBaseCenterY =
+    groupTop + titleBaseGroupHeight + titleSubtitleGap + subBaseHeight / 2
+  const noteBaseCenterY =
+    groupTop +
+    titleBaseGroupHeight +
+    (hasSubtitle ? titleSubtitleGap + subBaseHeight : 0) +
+    noteGap +
+    noteBaseHeight / 2
+
+  const safeWidth = availableWidth
+  const titleMaxScale = hasTitle
+    ? Math.min(
+        2,
+        safeWidth / Math.max(1, titleBaseGroupWidth),
+        titleAreaHeight / Math.max(1, titleBaseGroupHeight),
+      )
+    : 2
+
+  let subtitleMaxScale = 2
+  if (hasSubtitle) {
+    const subtitleAreaHeight =
+      availableHeight - titleBaseGroupHeight - titleSubtitleGap
+    subtitleMaxScale = Math.min(
+      2,
+      safeWidth / Math.max(1, subBaseWidth),
+      subtitleAreaHeight / Math.max(1, subBaseHeight),
+    )
+  }
+
+  let noteMaxScale = 2
+  if (hasNote) {
+    const noteAreaHeight =
+      availableHeight -
+      titleBaseGroupHeight -
+      (hasSubtitle ? titleSubtitleGap + subBaseHeight : 0) -
+      noteGap
+    noteMaxScale = Math.min(
+      2,
+      safeWidth / Math.max(1, noteBaseWidth),
+      noteAreaHeight / Math.max(1, noteBaseHeight),
+    )
+  }
+
+  // Titre : un rectangle noir par ligne, légèrement incliné et chevauchant.
+  const titleScale = clamp(
+    design.titleTransform.scale,
+    0.4,
+    titleMaxScale,
+  )
+  const titleCenterY = titleBaseCenterY + design.titleTransform.y
+  const titleLineBoxHeight = titleBaseLineBoxHeight * titleScale
+  const titleLineStep = titleBaseLineStep * titleScale
+  const titleGroupHeight = titleBaseGroupHeight * titleScale
+  const titleGroupTop = titleCenterY - titleGroupHeight / 2
+  const titleTextSize = titleBaseSize * titleScale
+  const titleLineBoxWidths = titleBaseLineWidths.map(
+    (lineWidth) => (lineWidth + titlePadX * 2) * titleScale,
+  )
+  const titleGroupWidth = titleBaseGroupWidth * titleScale
+  const titleGroupLeft = alignedLeft(
+    design.alignTitle,
+    titleGroupWidth,
+    design.titleTransform.x,
+    width,
+  )
+  const titleCenterX = titleGroupLeft + titleGroupWidth / 2
+  const titleFirstLineCenterY = titleGroupTop - titleBaseGroupTop * titleScale
+  const titleLineBoxes: Box[] = titleLines.map((_, index) => {
+    const lineAabbWidth = (titleBaseLineAabbs[index]?.width ?? 0) * titleScale
+    const lineCenterX =
+      design.alignTitle === 'left'
+        ? titleGroupLeft + lineAabbWidth / 2
+        : design.alignTitle === 'right'
+          ? titleGroupLeft + titleGroupWidth - lineAabbWidth / 2
+          : titleCenterX
+    return {
+      x: lineCenterX - titleLineBoxWidths[index] / 2,
+      y: titleFirstLineCenterY + index * titleLineStep - titleLineBoxHeight / 2,
+      width: titleLineBoxWidths[index],
+      height: titleLineBoxHeight,
+    }
+  })
+
+  const titleBox: Box | null = hasTitle
+    ? {
+        x: titleGroupLeft,
+        y: titleGroupTop,
+        width: titleGroupWidth,
+        height: titleGroupHeight,
+      }
+    : null
+
+  titleLines.forEach((line, index) => {
+    const box = titleLineBoxes[index]
+    const angle = titleRotationAngles[index] ?? 0
+
+    ctx.save()
+    ctx.translate(box.x + box.width / 2, box.y + box.height / 2)
+    ctx.rotate(angle)
+    ctx.textAlign = 'center'
+
+    if (design.highlightTitle) {
+      ctx.fillStyle = titleTheme.fill
+      ctx.fillRect(-box.width / 2, -box.height / 2, box.width, box.height)
+      ctx.fillStyle = titleTheme.text
+    } else {
+      if (design.shadowTitle) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+        ctx.shadowBlur = 18
+        ctx.shadowOffsetY = 4
+      }
+      ctx.fillStyle = titleTheme.fill
+    }
+
+    setFont(ctx, titleTextSize, 400, TITLE_FAMILY)
+    ctx.fillText(line, 0, 0)
+    ctx.restore()
+  })
+
+  // Sous-titre : aplat optionnel, ou texte seul avec une ombre douce.
+  let subtitleBox: Box | null = null
+
+  ctx.save()
+  if (hasSubtitle) {
+    const subScale = clamp(
+      design.subtitleTransform.scale,
+      0.4,
+      subtitleMaxScale,
+    )
+    const subWidth = subBaseWidth * subScale
+    const subHeight = subBaseHeight * subScale
+    const subCenterY = subtitleBaseCenterY + design.subtitleTransform.y
+    const subLeft = alignedLeft(
+      design.alignSubtitle,
+      subWidth,
+      design.subtitleTransform.x,
+      width,
+    )
+    const subCenterX = subLeft + subWidth / 2
+    const subTop = subCenterY - subHeight / 2
+    const subTextHeight = subBaseTextHeight * subScale
+    const subLineHeight = subtitleSize * SUB_LINE_HEIGHT * subScale
+    const subPadX = design.highlightSubtitle ? SUB_PAD_X : 0
+    const subTextX =
+      design.alignSubtitle === 'left'
+        ? subLeft + subPadX
+        : design.alignSubtitle === 'right'
+          ? subLeft + subWidth - subPadX
+          : subCenterX
+    ctx.textAlign = design.alignSubtitle
+
+    if (design.highlightSubtitle) {
+      ctx.fillStyle = subtitleTheme.fill
+      ctx.fillRect(subLeft, subTop, subWidth, subHeight)
+
+      ctx.fillStyle = subtitleTheme.text
+      const textTop = subTop + (subHeight - subTextHeight) / 2
+      setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
+      subtitleLines.forEach((line, index) => {
+        ctx.fillText(
+          line,
+          subTextX,
+          textTop + subLineHeight * (index + 0.5),
+        )
+      })
+
+      subtitleBox = {
+        x: subLeft,
+        y: subTop,
+        width: subWidth,
+        height: subHeight,
+      }
+    } else {
+      // Pas d'aplat quand le surlignage du sous-titre est désactivé.
+      if (design.shadowSubtitle) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+        ctx.shadowBlur = 18
+        ctx.shadowOffsetY = 4
+      }
+      ctx.fillStyle = subtitleTheme.fill
+      setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
+      subtitleLines.forEach((line, index) => {
+        ctx.fillText(
+          line,
+          subTextX,
+          subTop + subLineHeight * (index + 0.5),
+        )
+      })
+
+      subtitleBox = {
+        x: subLeft,
+        y: subTop,
+        width: subWidth,
+        height: subHeight,
+      }
+    }
+  }
+  ctx.restore()
+
+  // Note : petit texte sous le sous-titre, avec les mêmes réglages que lui.
+  let noteBox: Box | null = null
+  if (hasNote) {
+    ctx.save()
+    const noteScale = clamp(design.noteTransform.scale, 0.4, noteMaxScale)
+    const noteWidth = noteBaseWidth * noteScale
+    const noteHeight = noteBaseHeight * noteScale
+    const noteCenterY = noteBaseCenterY + design.noteTransform.y
+    const noteLeft = alignedLeft(
+      design.alignNote,
+      noteWidth,
+      design.noteTransform.x,
+      width,
+    )
+    const noteCenterX = noteLeft + noteWidth / 2
+    const noteTop = noteCenterY - noteHeight / 2
+    const noteTextHeight = noteBaseTextHeight * noteScale
+    const noteLineHeight = noteSize * SUB_LINE_HEIGHT * noteScale
+    const notePadX = design.highlightNote ? NOTE_PAD_X : 0
+    const noteTextX =
+      design.alignNote === 'left'
+        ? noteLeft + notePadX
+        : design.alignNote === 'right'
+          ? noteLeft + noteWidth - notePadX
+          : noteCenterX
+    ctx.textAlign = design.alignNote
+
+    if (design.highlightNote) {
+      ctx.fillStyle = noteTheme.fill
+      fillRoundedRect(ctx, noteLeft, noteTop, noteWidth, noteHeight, 6)
+      ctx.fillStyle = noteTheme.text
+      const noteTextTop = noteTop + (noteHeight - noteTextHeight) / 2
+      setFont(ctx, noteSize * noteScale, 500, UI_FAMILY, 0.04)
+      noteLines.forEach((line, index) => {
+        ctx.fillText(
+          line,
+          noteTextX,
+          noteTextTop + noteLineHeight * (index + 0.5),
+        )
+      })
+    } else {
+      if (design.shadowNote) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+        ctx.shadowBlur = 14
+        ctx.shadowOffsetY = 3
+      }
+      ctx.fillStyle = noteTheme.fill
+      setFont(ctx, noteSize * noteScale, 500, UI_FAMILY, 0.04)
+      noteLines.forEach((line, index) => {
+        ctx.fillText(
+          line,
+          noteTextX,
+          noteTop + noteLineHeight * (index + 0.5),
+        )
+      })
+    }
+
+    noteBox = {
+      x: noteLeft,
+      y: noteTop,
+      width: noteWidth,
+      height: noteHeight,
+    }
+    ctx.restore()
+  }
+
+  // Signature en bas du visuel : logo de la section + email, ou
+  // emblème blanc + nom « Cartographe encarté ».
+  const cartographeMode = design.identity === 'cartographe'
+  const footerY = height - 46
+  const footerText = cartographeMode ? CARTOGRAPHE_CAPTION : EMAIL
+  const logoRatio =
+    logo && logo.naturalWidth > 0
+      ? logo.naturalHeight / logo.naturalWidth
+      : LOGO_RATIO_FALLBACK
+  // En mode cartographe, l'emblème garde la même hauteur que le logo PCF.
+  const mark = cartographeMode ? logo2 : logo
+  const markRatio =
+    mark && mark.naturalWidth > 0
+      ? mark.naturalHeight / mark.naturalWidth
+      : logoRatio
+  const markHeight = cartographeMode
+    ? LOGO_WIDTH * logoRatio
+    : LOGO_WIDTH * markRatio
+  const markWidth = markRatio > 0 ? markHeight / markRatio : LOGO_WIDTH
+  // L'emblème cartographe est posé un peu plus bas, plus près du nom.
+  const markOffset = cartographeMode ? 12 : 0
+  const markTop = mark
+    ? footerY - FOOTER_SIZE / 2 - 26 - markHeight + markOffset
+    : footerY - FOOTER_SIZE / 2 - 16
+  const fadeTop = Math.max(0, markTop - 80)
+
+  const bottomFade = ctx.createLinearGradient(0, fadeTop, 0, height)
+  bottomFade.addColorStop(0, 'rgba(11, 11, 11, 0)')
+  bottomFade.addColorStop(1, 'rgba(11, 11, 11, 0.55)')
+  ctx.fillStyle = bottomFade
+  ctx.fillRect(0, fadeTop, width, height - fadeTop)
+
+  if (mark && mark.complete && mark.naturalWidth > 0) {
+    const markLeft = (width - markWidth) / 2
+    ctx.save()
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
+    ctx.shadowBlur = 18
+    ctx.shadowOffsetY = 4
+    ctx.drawImage(mark, markLeft, markTop, markWidth, markHeight)
+    ctx.restore()
+  }
+
+  setFont(ctx, FOOTER_SIZE, 500, UI_FAMILY, 0.01)
+  ctx.save()
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+  ctx.shadowBlur = 10
+  ctx.fillStyle = LIGHT
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(footerText, width / 2, footerY)
+  ctx.restore()
+
+  // Repères d'édition (jamais exportés).
+  if (options.showGuides && options.selected) {
+    const boxes = { title: titleBox, subtitle: subtitleBox, note: noteBox }
+    const labels = { title: 'Titre', subtitle: 'Sous-titre', note: 'Note' }
+    const box = boxes[options.selected]
+    if (box) {
+      drawSelectionBox(ctx, box, labels[options.selected])
+    }
+  }
+
+  ctx.restore()
+
+  return {
+    titleBox,
+    subtitleBox,
+    noteBox,
+    titleMaxScale,
+    subtitleMaxScale,
+    noteMaxScale,
+  }
+}

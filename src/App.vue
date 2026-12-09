@@ -1,0 +1,1071 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import {
+  BACKGROUNDS,
+  DEFAULT_BACKGROUND,
+  getBackground,
+} from './backgrounds'
+import {
+  DIMENSIONS,
+  SAFE_MARGIN,
+  TEXT_BACKGROUND_OPTIONS,
+  renderDesign,
+  type Box,
+  type Design,
+  type Format,
+  type Identity,
+  type RenderResult,
+  type TextAlign,
+  type TextBackground,
+  type TextTransform,
+} from './render'
+const title = ref('Liberté de circulation')
+const subtitle = ref("et d'installation")
+const note = ref('')
+const format = ref<Format>('4:5')
+const identity = ref<Identity>('pcf')
+const highlightTitle = ref(true)
+const highlightSubtitle = ref(true)
+const highlightNote = ref(false)
+const uppercaseTitle = ref(true)
+const uppercaseSubtitle = ref(true)
+const uppercaseNote = ref(false)
+const shadowTitle = ref(true)
+const shadowSubtitle = ref(true)
+const shadowNote = ref(true)
+const alignTitle = ref<TextAlign>('center')
+const alignSubtitle = ref<TextAlign>('center')
+const alignNote = ref<TextAlign>('center')
+const titleBackground = ref<TextBackground>('navy')
+const subtitleBackground = ref<TextBackground>('orange')
+const noteBackground = ref<TextBackground>('cream')
+const backgroundId = ref(DEFAULT_BACKGROUND)
+const backgroundImage = ref<HTMLImageElement | null>(null)
+const logoImage = ref<HTMLImageElement | null>(null)
+const logo2Image = ref<HTMLImageElement | null>(null)
+
+interface CustomBackground {
+  label: string
+  src: string
+  image: HTMLImageElement
+}
+
+const customBackground = ref<CustomBackground | null>(null)
+const backgroundFileInput = ref<HTMLInputElement | null>(null)
+
+const titleTransform = reactive({ x: 0, y: 0, scale: 1 })
+const subtitleTransform = reactive({ x: 0, y: 0, scale: 1 })
+const noteTransform = reactive({ x: 0, y: 0, scale: 1 })
+
+type TextKey = 'title' | 'subtitle' | 'note'
+
+const transforms: Record<TextKey, TextTransform> = {
+  title: titleTransform,
+  subtitle: subtitleTransform,
+  note: noteTransform,
+}
+
+const canvasRef = ref<HTMLCanvasElement | null>(null)
+const layout = ref<RenderResult>({
+  titleBox: null,
+  subtitleBox: null,
+  noteBox: null,
+  titleMaxScale: 2,
+  subtitleMaxScale: 2,
+  noteMaxScale: 2,
+})
+const selected = ref<TextKey | null>(null)
+
+interface DragState {
+  pointerId: number
+  key: TextKey
+  startX: number
+  startY: number
+  originX: number
+  originY: number
+  boxCenterX: number
+  boxCenterY: number
+  boxWidth: number
+  boxHeight: number
+}
+
+const dragging = ref<DragState | null>(null)
+
+const formats: { value: Format; label: string; ratio: string }[] = [
+  { value: '1:1', label: 'Carré', ratio: '1:1' },
+  { value: '4:5', label: 'Post', ratio: '4:5' },
+  { value: '9:16', label: 'Story', ratio: '9:16' },
+]
+
+const alignOptions: { value: TextAlign; label: string }[] = [
+  { value: 'left', label: 'Gauche' },
+  { value: 'center', label: 'Centre' },
+  { value: 'right', label: 'Droite' },
+]
+
+const alignBarWidths = [14, 10, 14, 10]
+
+/** Barres de l'icône d'alignement, dessinées dans un viewBox 16 × 14. */
+function alignIconBars(align: TextAlign) {
+  return alignBarWidths.map((barWidth, index) => ({
+    width: barWidth,
+    x:
+      align === 'left'
+        ? 1
+        : align === 'right'
+          ? 15 - barWidth
+          : (16 - barWidth) / 2,
+    y: index * 4,
+  }))
+}
+
+const dimensions = computed(() => DIMENSIONS[format.value])
+const exportSize = computed(
+  () => `${dimensions.value.width} × ${dimensions.value.height} px`,
+)
+const backgroundLabel = computed(() =>
+  backgroundId.value === 'custom'
+    ? 'Personnalisé'
+    : getBackground(backgroundId.value).label,
+)
+const plainBackground = computed(
+  () =>
+    backgroundId.value !== 'custom' &&
+    getBackground(backgroundId.value).plain,
+)
+
+const design = computed<Design>(() => ({
+  title: title.value,
+  subtitle: subtitle.value,
+  note: note.value,
+  format: format.value,
+  identity: identity.value,
+  highlightTitle: highlightTitle.value,
+  highlightSubtitle: highlightSubtitle.value,
+  highlightNote: highlightNote.value,
+  uppercaseTitle: uppercaseTitle.value,
+  uppercaseSubtitle: uppercaseSubtitle.value,
+  uppercaseNote: uppercaseNote.value,
+  shadowTitle: shadowTitle.value,
+  shadowSubtitle: shadowSubtitle.value,
+  shadowNote: shadowNote.value,
+  alignTitle: alignTitle.value,
+  alignSubtitle: alignSubtitle.value,
+  alignNote: alignNote.value,
+  titleBackground: titleBackground.value,
+  subtitleBackground: subtitleBackground.value,
+  noteBackground: noteBackground.value,
+  titleTransform: { ...titleTransform },
+  subtitleTransform: { ...subtitleTransform },
+  noteTransform: { ...noteTransform },
+}))
+
+function backgroundSwatch(value: TextBackground) {
+  return (
+    TEXT_BACKGROUND_OPTIONS.find((option) => option.value === value)?.color ??
+    '#0B0B0B'
+  )
+}
+
+let frame = 0
+function draw() {
+  const canvas = canvasRef.value
+  if (!canvas) return
+  layout.value = renderDesign(
+    canvas,
+    design.value,
+    {
+      background: backgroundImage.value,
+      logo: logoImage.value,
+      logo2: logo2Image.value,
+    },
+    {
+      selected: selected.value,
+      showGuides: true,
+      plainBackground: plainBackground.value,
+    },
+  )
+}
+
+function scheduleDraw() {
+  cancelAnimationFrame(frame)
+  frame = requestAnimationFrame(draw)
+}
+
+watch(design, scheduleDraw, { deep: true })
+watch(selected, scheduleDraw)
+
+function clampBoxOffset(box: Box | null, transform: TextTransform) {
+  const canvas = canvasRef.value
+  if (!box || !canvas) return
+
+  const margin = SAFE_MARGIN
+  const maxWidth = canvas.width - margin * 2
+  const maxHeight = canvas.height - margin * 2
+
+  let dx = 0
+  if (box.width >= maxWidth) {
+    dx = canvas.width / 2 - (box.x + box.width / 2)
+  } else if (box.x < margin) {
+    dx = margin - box.x
+  } else if (box.x + box.width > canvas.width - margin) {
+    dx = canvas.width - margin - (box.x + box.width)
+  }
+
+  let dy = 0
+  if (box.height >= maxHeight) {
+    dy = canvas.height / 2 - (box.y + box.height / 2)
+  } else if (box.y < margin) {
+    dy = margin - box.y
+  } else if (box.y + box.height > canvas.height - margin) {
+    dy = canvas.height - margin - (box.y + box.height)
+  }
+
+  if (Math.abs(dx) > 0.5) transform.x += dx
+  if (Math.abs(dy) > 0.5) transform.y += dy
+}
+
+// Keep text inside the canvas after a resize or a format change.
+watch(layout, (result) => {
+  if (titleTransform.scale > result.titleMaxScale) {
+    titleTransform.scale = result.titleMaxScale
+  }
+  if (subtitleTransform.scale > result.subtitleMaxScale) {
+    subtitleTransform.scale = result.subtitleMaxScale
+  }
+  if (noteTransform.scale > result.noteMaxScale) {
+    noteTransform.scale = result.noteMaxScale
+  }
+  clampBoxOffset(result.titleBox, titleTransform)
+  clampBoxOffset(result.subtitleBox, subtitleTransform)
+  clampBoxOffset(result.noteBox, noteTransform)
+})
+
+async function loadFonts() {
+  if (!('fonts' in document)) return
+  try {
+    await Promise.all([
+      document.fonts.load('400 120px "Anton"'),
+      document.fonts.load('500 44px "Inter"'),
+      document.fonts.load('600 18px "Inter"'),
+    ])
+    await document.fonts.ready
+  } catch {
+    // Fall back to system fonts if the webfonts cannot load.
+  }
+}
+
+const backgroundCache = new Map<string, HTMLImageElement>()
+let backgroundRequest = 0
+
+function loadImage(src: string) {
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    const image = new Image()
+    image.decoding = 'async'
+    image.onload = () => resolve(image)
+    image.onerror = () => resolve(null)
+    image.src = src
+  })
+}
+
+async function loadBackground(id: string) {
+  const request = ++backgroundRequest
+  const cached = backgroundCache.get(id)
+  if (cached) {
+    backgroundImage.value = cached
+    scheduleDraw()
+    return
+  }
+
+  const image = await loadImage(getBackground(id).src)
+  if (request !== backgroundRequest) return
+  if (image) backgroundCache.set(id, image)
+  backgroundImage.value = image
+  scheduleDraw()
+}
+
+async function loadMarks() {
+  const [logo, logo2] = await Promise.all([
+    loadImage(`${import.meta.env.BASE_URL}brie-senart-logo-light.png`),
+    loadImage(`${import.meta.env.BASE_URL}logo2-light.svg`),
+  ])
+  logoImage.value = logo
+  logo2Image.value = logo2
+  scheduleDraw()
+}
+
+watch(backgroundId, (id) => {
+  if (id === 'custom') {
+    backgroundImage.value = customBackground.value?.image ?? null
+    scheduleDraw()
+    return
+  }
+  void loadBackground(id)
+})
+
+async function onBackgroundFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  if (customBackground.value) URL.revokeObjectURL(customBackground.value.src)
+  const src = URL.createObjectURL(file)
+  const image = await loadImage(src)
+  if (!image) {
+    URL.revokeObjectURL(src)
+    return
+  }
+
+  customBackground.value = { label: file.name, src, image }
+  backgroundId.value = 'custom'
+  backgroundImage.value = image
+  scheduleDraw()
+}
+
+onMounted(async () => {
+  await Promise.all([
+    loadFonts(),
+    loadBackground(backgroundId.value),
+    loadMarks(),
+  ])
+  draw()
+})
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max)
+}
+
+function pointFromEvent(event: PointerEvent) {
+  const canvas = canvasRef.value
+  if (!canvas) return null
+  const rect = canvas.getBoundingClientRect()
+  return {
+    x: (event.clientX - rect.left) * (canvas.width / rect.width),
+    y: (event.clientY - rect.top) * (canvas.height / rect.height),
+  }
+}
+
+function isInside(
+  box: { x: number; y: number; width: number; height: number },
+  point: { x: number; y: number },
+) {
+  return (
+    point.x >= box.x &&
+    point.x <= box.x + box.width &&
+    point.y >= box.y &&
+    point.y <= box.y + box.height
+  )
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+
+  const canvas = canvasRef.value
+  const point = pointFromEvent(event)
+  if (!canvas || !point) return
+
+  const boxes: Record<TextKey, Box | null> = {
+    title: layout.value.titleBox,
+    subtitle: layout.value.subtitleBox,
+    note: layout.value.noteBox,
+  }
+  let hit: TextKey | null = null
+
+  // La note est dessinée au-dessus du sous-titre : on la teste en premier.
+  for (const key of ['note', 'subtitle', 'title'] as const) {
+    const box = boxes[key]
+    if (box && isInside(box, point)) {
+      hit = key
+      break
+    }
+  }
+
+  selected.value = hit
+  if (!hit) return
+
+  const box = boxes[hit]
+  if (!box) return
+
+  const transform = transforms[hit]
+  dragging.value = {
+    pointerId: event.pointerId,
+    key: hit,
+    startX: point.x,
+    startY: point.y,
+    originX: transform.x,
+    originY: transform.y,
+    boxCenterX: box.x + box.width / 2,
+    boxCenterY: box.y + box.height / 2,
+    boxWidth: box.width,
+    boxHeight: box.height,
+  }
+  canvas.setPointerCapture(event.pointerId)
+  event.preventDefault()
+}
+
+function onPointerMove(event: PointerEvent) {
+  const state = dragging.value
+  const canvas = canvasRef.value
+  if (!state || !canvas || event.pointerId !== state.pointerId) return
+
+  const point = pointFromEvent(event)
+  if (!point) return
+
+  const margin = 8
+  const transform = transforms[state.key]
+  const minX = margin + state.boxWidth / 2
+  const maxX = canvas.width - margin - state.boxWidth / 2
+  const minY = margin + state.boxHeight / 2
+  const maxY = canvas.height - margin - state.boxHeight / 2
+
+  let centerX = state.boxCenterX + (point.x - state.startX)
+  let centerY = state.boxCenterY + (point.y - state.startY)
+  centerX = minX > maxX ? canvas.width / 2 : clamp(centerX, minX, maxX)
+  centerY = minY > maxY ? canvas.height / 2 : clamp(centerY, minY, maxY)
+
+  transform.x = state.originX + (centerX - state.boxCenterX)
+  transform.y = state.originY + (centerY - state.boxCenterY)
+  event.preventDefault()
+}
+
+function onPointerUp(event: PointerEvent) {
+  if (dragging.value?.pointerId !== event.pointerId) return
+  canvasRef.value?.releasePointerCapture(event.pointerId)
+  dragging.value = null
+}
+
+function resetTransforms() {
+  for (const transform of Object.values(transforms)) {
+    transform.x = 0
+    transform.y = 0
+    transform.scale = 1
+  }
+  selected.value = null
+}
+
+function slugify(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+}
+
+async function download() {
+  if (backgroundId.value !== 'custom') {
+    await loadBackground(backgroundId.value)
+  }
+
+  const exportCanvas = document.createElement('canvas')
+  renderDesign(
+    exportCanvas,
+    design.value,
+    {
+      background: backgroundImage.value,
+      logo: logoImage.value,
+      logo2: logo2Image.value,
+    },
+    { showGuides: false, plainBackground: plainBackground.value },
+  )
+
+  exportCanvas.toBlob((blob) => {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${slugify(title.value) || 'pancarte'}.png`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, 'image/png')
+}
+</script>
+
+<template>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        Pancarte
+      </div>
+      <p class="tagline">Stickers &amp; pancartes · Section de Brie-Sénart</p>
+    </header>
+
+    <main class="workspace">
+      <section class="panel" aria-label="Réglages">
+        <details class="group" open>
+          <summary>
+            <span>Textes</span>
+            <span class="group-value">titre · sous-titre · note</span>
+          </summary>
+          <div class="group-body">
+            <div class="field">
+              <label for="title">Titre</label>
+              <input
+                id="title"
+                v-model="title"
+                type="text"
+                maxlength="120"
+                placeholder="Ex. Liberté de circulation"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label for="subtitle">
+                Sous-titre <span class="hint">facultatif</span>
+              </label>
+              <input
+                id="subtitle"
+                v-model="subtitle"
+                type="text"
+                maxlength="90"
+                placeholder="Ex. et d'installation"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label for="note">
+                Note <span class="hint">facultatif</span>
+              </label>
+              <input
+                id="note"
+                v-model="note"
+                type="text"
+                maxlength="120"
+                placeholder="Ex. Samedi 14h · place de la mairie"
+                autocomplete="off"
+              />
+            </div>
+
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Style</span>
+            <span class="group-value">casse du texte</span>
+          </summary>
+          <div class="group-body">
+            <div class="field">
+              <span class="label">
+                Casse
+                <span class="hint">coché : MAJUSCULES · décoché : Initiale</span>
+              </span>
+              <div class="checks" role="group" aria-label="Casse du texte">
+                <label class="check" :class="{ active: uppercaseTitle }">
+                  <input v-model="uppercaseTitle" type="checkbox" />
+                  Titre
+                  <span class="case-preview" aria-hidden="true">{{
+                    uppercaseTitle ? 'ABC' : 'Abc'
+                  }}</span>
+                </label>
+                <label class="check" :class="{ active: uppercaseSubtitle }">
+                  <input v-model="uppercaseSubtitle" type="checkbox" />
+                  Sous-titre
+                  <span class="case-preview" aria-hidden="true">{{
+                    uppercaseSubtitle ? 'ABC' : 'Abc'
+                  }}</span>
+                </label>
+                <label class="check" :class="{ active: uppercaseNote }">
+                  <input v-model="uppercaseNote" type="checkbox" />
+                  Note
+                  <span class="case-preview" aria-hidden="true">{{
+                    uppercaseNote ? 'ABC' : 'Abc'
+                  }}</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="label">Surligner</span>
+              <div class="chips" role="group" aria-label="Surlignage du texte">
+                <button
+                  type="button"
+                  class="chip"
+                  :class="{ active: highlightTitle }"
+                  :aria-pressed="highlightTitle"
+                  @click="highlightTitle = !highlightTitle"
+                >
+                  <span
+                    class="swatch"
+                    :style="{ background: backgroundSwatch(titleBackground) }"
+                    aria-hidden="true"
+                  ></span>
+                  Titre
+                </button>
+                <button
+                  type="button"
+                  class="chip"
+                  :class="{ active: highlightSubtitle }"
+                  :aria-pressed="highlightSubtitle"
+                  @click="highlightSubtitle = !highlightSubtitle"
+                >
+                  <span
+                    class="swatch"
+                    :style="{ background: backgroundSwatch(subtitleBackground) }"
+                    aria-hidden="true"
+                  ></span>
+                  Sous-titre
+                </button>
+                <button
+                  type="button"
+                  class="chip"
+                  :class="{ active: highlightNote }"
+                  :aria-pressed="highlightNote"
+                  @click="highlightNote = !highlightNote"
+                >
+                  <span
+                    class="swatch"
+                    :style="{ background: backgroundSwatch(noteBackground) }"
+                    aria-hidden="true"
+                  ></span>
+                  Note
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="label">
+                Ombre
+                <span class="hint">sur le texte non surligné</span>
+              </span>
+              <div class="checks" role="group" aria-label="Ombre du texte">
+                <label class="check" :class="{ active: shadowTitle }">
+                  <input v-model="shadowTitle" type="checkbox" />
+                  Titre
+                </label>
+                <label class="check" :class="{ active: shadowSubtitle }">
+                  <input v-model="shadowSubtitle" type="checkbox" />
+                  Sous-titre
+                </label>
+                <label class="check" :class="{ active: shadowNote }">
+                  <input v-model="shadowNote" type="checkbox" />
+                  Note
+                </label>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Format &amp; signature</span>
+            <span class="group-value">
+              {{ format }} · {{ identity === 'pcf' ? 'PCF' : 'Carto' }}
+            </span>
+          </summary>
+          <div class="group-body">
+            <div class="field">
+              <span class="label">Format</span>
+              <div class="segmented" role="group" aria-label="Format d'export">
+                <button
+                  v-for="item in formats"
+                  :key="item.value"
+                  type="button"
+                  :class="{ active: format === item.value }"
+                  :aria-pressed="format === item.value"
+                  @click="format = item.value"
+                >
+                  {{ item.label }}
+                  <small>{{ item.ratio }}</small>
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="label">Signature</span>
+              <div
+                class="radios"
+                role="radiogroup"
+                aria-label="Signature du visuel"
+              >
+                <label class="radio" :class="{ active: identity === 'pcf' }">
+                  <input
+                    v-model="identity"
+                    type="radio"
+                    name="identity"
+                    value="pcf"
+                  />
+                  PCF Brie-Sénart
+                </label>
+                <label
+                  class="radio"
+                  :class="{ active: identity === 'cartographe' }"
+                >
+                  <input
+                    v-model="identity"
+                    type="radio"
+                    name="identity"
+                    value="cartographe"
+                  />
+                  Cartographe encarté
+                </label>
+              </div>
+            </div>
+
+            <p class="email-note">
+              {{
+                identity === 'cartographe'
+                  ? 'Signature intégrée · Cartographe encarté'
+                  : 'Email intégré · section.briesenart@seineetmarne.pcf.fr'
+              }}
+            </p>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Fond</span>
+            <span class="group-value">{{ backgroundLabel }}</span>
+          </summary>
+          <div class="group-body">
+            <div class="background-grid" role="group" aria-label="Choix du fond">
+              <button
+                v-for="background in BACKGROUNDS"
+                :key="background.id"
+                type="button"
+                class="background-option"
+                :class="{ active: backgroundId === background.id }"
+                :aria-pressed="backgroundId === background.id"
+                :aria-label="`Fond ${background.label}`"
+                :title="background.label"
+                @click="backgroundId = background.id"
+              >
+                <img
+                  :src="background.thumb"
+                  :alt="`Fond ${background.label}`"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </button>
+              <button
+                v-if="customBackground"
+                type="button"
+                class="background-option"
+                :class="{ active: backgroundId === 'custom' }"
+                :aria-pressed="backgroundId === 'custom'"
+                aria-label="Fond personnalisé"
+                :title="customBackground.label"
+                @click="backgroundId = 'custom'"
+              >
+                <img
+                  :src="customBackground.src"
+                  alt="Fond personnalisé"
+                  decoding="async"
+                />
+              </button>
+              <button
+                type="button"
+                class="background-option add-background"
+                aria-label="Ajouter une image de fond"
+                title="Ajouter une image"
+                @click="backgroundFileInput?.click()"
+              >
+                <span aria-hidden="true">+</span>
+              </button>
+              <input
+                ref="backgroundFileInput"
+                class="file-input"
+                type="file"
+                accept="image/*"
+                @change="onBackgroundFile"
+              />
+            </div>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Couleurs du texte</span>
+            <span class="group-value">aplats</span>
+          </summary>
+          <div class="group-body">
+            <div class="field">
+              <span class="label">
+                Couleur des aplats
+                <span class="hint">titre, sous-titre et note</span>
+              </span>
+              <div class="color-rows">
+                <div class="color-row">
+                  <span class="color-label">Titre</span>
+                  <div
+                    class="color-options"
+                    role="group"
+                    aria-label="Couleur de fond du titre"
+                  >
+                    <button
+                      v-for="option in TEXT_BACKGROUND_OPTIONS"
+                      :key="`title-${option.value}`"
+                      type="button"
+                      class="color-option"
+                      :class="{ active: titleBackground === option.value }"
+                      :style="{ '--swatch': option.color }"
+                      :aria-pressed="titleBackground === option.value"
+                      :aria-label="`Titre : fond ${option.label.toLowerCase()}`"
+                      :title="option.label"
+                      @click="titleBackground = option.value"
+                    >
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="color-row">
+                  <span class="color-label">Sous-titre</span>
+                  <div
+                    class="color-options"
+                    role="group"
+                    aria-label="Couleur de fond du sous-titre"
+                  >
+                    <button
+                      v-for="option in TEXT_BACKGROUND_OPTIONS"
+                      :key="`subtitle-${option.value}`"
+                      type="button"
+                      class="color-option"
+                      :class="{ active: subtitleBackground === option.value }"
+                      :style="{ '--swatch': option.color }"
+                      :aria-pressed="subtitleBackground === option.value"
+                      :aria-label="`Sous-titre : fond ${option.label.toLowerCase()}`"
+                      :title="option.label"
+                      @click="subtitleBackground = option.value"
+                    >
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="color-row">
+                  <span class="color-label">Note</span>
+                  <div
+                    class="color-options"
+                    role="group"
+                    aria-label="Couleur de fond de la note"
+                  >
+                    <button
+                      v-for="option in TEXT_BACKGROUND_OPTIONS"
+                      :key="`note-${option.value}`"
+                      type="button"
+                      class="color-option"
+                      :class="{ active: noteBackground === option.value }"
+                      :style="{ '--swatch': option.color }"
+                      :aria-pressed="noteBackground === option.value"
+                      :aria-label="`Note : fond ${option.label.toLowerCase()}`"
+                      :title="option.label"
+                      @click="noteBackground = option.value"
+                    >
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Position &amp; taille</span>
+            <span class="group-value">glisser-déposer</span>
+          </summary>
+          <div class="group-body">
+            <p class="field-hint">
+              Cliquez-glissez un texte dans l'aperçu pour le déplacer.
+            </p>
+            <div class="text-controls">
+            <div
+              class="text-control"
+              :class="{ active: selected === 'title' }"
+              @pointerdown="selected = 'title'"
+            >
+              <div class="text-control-head">
+                <span>Titre</span>
+                <span class="scale-value">
+                  {{ Math.round(titleTransform.scale * 100) }} %
+                </span>
+              </div>
+              <input
+                v-model.number="titleTransform.scale"
+                type="range"
+                min="0.5"
+                :max="Math.max(0.5, layout.titleMaxScale)"
+                step="0.01"
+                aria-label="Taille du titre"
+              />
+              <div
+                class="align-options"
+                role="group"
+                aria-label="Alignement du titre"
+              >
+                <button
+                  v-for="option in alignOptions"
+                  :key="option.value"
+                  type="button"
+                  :class="{ active: alignTitle === option.value }"
+                  :aria-pressed="alignTitle === option.value"
+                  :aria-label="`Titre : aligner ${option.label.toLowerCase()}`"
+                  :title="option.label"
+                  @click="alignTitle = option.value"
+                >
+                  <svg
+                    class="align-icon"
+                    viewBox="0 0 16 14"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      v-for="(bar, index) in alignIconBars(option.value)"
+                      :key="index"
+                      :x="bar.x"
+                      :y="bar.y"
+                      :width="bar.width"
+                      height="2"
+                      rx="1"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div
+              class="text-control"
+              :class="{ active: selected === 'subtitle' }"
+              @pointerdown="selected = 'subtitle'"
+            >
+              <div class="text-control-head">
+                <span>Sous-titre</span>
+                <span class="scale-value">
+                  {{ Math.round(subtitleTransform.scale * 100) }} %
+                </span>
+              </div>
+              <input
+                v-model.number="subtitleTransform.scale"
+                type="range"
+                min="0.5"
+                :max="Math.max(0.5, layout.subtitleMaxScale)"
+                step="0.01"
+                aria-label="Taille du sous-titre"
+              />
+              <div
+                class="align-options"
+                role="group"
+                aria-label="Alignement du sous-titre"
+              >
+                <button
+                  v-for="option in alignOptions"
+                  :key="option.value"
+                  type="button"
+                  :class="{ active: alignSubtitle === option.value }"
+                  :aria-pressed="alignSubtitle === option.value"
+                  :aria-label="`Sous-titre : aligner ${option.label.toLowerCase()}`"
+                  :title="option.label"
+                  @click="alignSubtitle = option.value"
+                >
+                  <svg
+                    class="align-icon"
+                    viewBox="0 0 16 14"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      v-for="(bar, index) in alignIconBars(option.value)"
+                      :key="index"
+                      :x="bar.x"
+                      :y="bar.y"
+                      :width="bar.width"
+                      height="2"
+                      rx="1"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div
+              class="text-control"
+              :class="{ active: selected === 'note' }"
+              @pointerdown="selected = 'note'"
+            >
+              <div class="text-control-head">
+                <span>Note</span>
+                <span class="scale-value">
+                  {{ Math.round(noteTransform.scale * 100) }} %
+                </span>
+              </div>
+              <input
+                v-model.number="noteTransform.scale"
+                type="range"
+                min="0.5"
+                :max="Math.max(0.5, layout.noteMaxScale)"
+                step="0.01"
+                aria-label="Taille de la note"
+              />
+              <div
+                class="align-options"
+                role="group"
+                aria-label="Alignement de la note"
+              >
+                <button
+                  v-for="option in alignOptions"
+                  :key="option.value"
+                  type="button"
+                  :class="{ active: alignNote === option.value }"
+                  :aria-pressed="alignNote === option.value"
+                  :aria-label="`Note : aligner ${option.label.toLowerCase()}`"
+                  :title="option.label"
+                  @click="alignNote = option.value"
+                >
+                  <svg
+                    class="align-icon"
+                    viewBox="0 0 16 14"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      v-for="(bar, index) in alignIconBars(option.value)"
+                      :key="index"
+                      :x="bar.x"
+                      :y="bar.y"
+                      :width="bar.width"
+                      height="2"
+                      rx="1"
+                    />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+              <button
+                type="button"
+                class="reset-link"
+                @click="resetTransforms"
+              >
+                Réinitialiser positions et tailles
+              </button>
+            </div>
+          </div>
+        </details>
+
+        <button class="download" type="button" @click="download">
+          Télécharger le PNG
+        </button>
+        <p class="size-note">Export {{ exportSize }}</p>
+      </section>
+
+      <section class="stage" aria-label="Aperçu">
+        <canvas
+          ref="canvasRef"
+          class="canvas"
+          :class="{ grabbing: dragging !== null }"
+          aria-label="Aperçu du sticker"
+          @pointerdown="onPointerDown"
+          @pointermove="onPointerMove"
+          @pointerup="onPointerUp"
+          @pointercancel="onPointerUp"
+        >
+          Votre navigateur ne prend pas en charge le rendu Canvas.
+        </canvas>
+      </section>
+    </main>
+  </div>
+</template>
