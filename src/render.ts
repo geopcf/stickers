@@ -221,6 +221,24 @@ function setFont(
   ctx.letterSpacing = trackingEm ? `${size * trackingEm}px` : '0px'
 }
 
+/**
+ * Décalage vertical de la ligne de base pour centrer optiquement l'encre du
+ * texte. `textBaseline = 'middle'` dépend des métriques de la police : le
+ * texte est plus ou moins haut selon que le navigateur utilise Impact, Anton
+ * ou une police de secours (cas fréquent sur mobile). Ce calcul garantit le
+ * même alignement dans l'aplat, quel que soit le rendu de la police.
+ */
+function inkCenterOffset(ctx: Ctx, lines: string[]) {
+  let ascent = 0
+  let descent = 0
+  for (const line of lines) {
+    const metrics = ctx.measureText(line)
+    ascent = Math.max(ascent, metrics.actualBoundingBoxAscent)
+    descent = Math.max(descent, metrics.actualBoundingBoxDescent)
+  }
+  return (ascent - descent) / 2
+}
+
 function fillRoundedRect(
   ctx: Ctx,
   x: number,
@@ -844,7 +862,8 @@ export function renderDesign(
     }
 
     setFont(ctx, titleTextSize, 400, TITLE_FAMILY)
-    ctx.fillText(line, 0, 0)
+    ctx.textBaseline = 'alphabetic'
+    ctx.fillText(line, 0, inkCenterOffset(ctx, [line]))
     ctx.restore()
   })
 
@@ -893,21 +912,15 @@ export function renderDesign(
     ctx.translate(subCenterX, subCenterY)
     ctx.rotate(subAngle)
     ctx.textAlign = design.alignSubtitle
+    setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
+    ctx.textBaseline = 'alphabetic'
+    const textTop = -subTextHeight / 2
+    const inkOffset = inkCenterOffset(ctx, subtitleLines)
 
     if (design.highlightSubtitle) {
       ctx.fillStyle = subtitleTheme.fill
       ctx.fillRect(-subWidth / 2, -subHeight / 2, subWidth, subHeight)
-
       ctx.fillStyle = subtitleTheme.text
-      const textTop = -subTextHeight / 2
-      setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
-      subtitleLines.forEach((line, index) => {
-        ctx.fillText(
-          line,
-          subTextX,
-          textTop + subLineHeight * (index + 0.5),
-        )
-      })
     } else {
       // Pas d'aplat quand le surlignage du sous-titre est désactivé.
       if (design.shadowSubtitle) {
@@ -916,16 +929,15 @@ export function renderDesign(
         ctx.shadowOffsetY = 4
       }
       ctx.fillStyle = subtitleTheme.fill
-      setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
-      const textTop = -subTextHeight / 2
-      subtitleLines.forEach((line, index) => {
-        ctx.fillText(
-          line,
-          subTextX,
-          textTop + subLineHeight * (index + 0.5),
-        )
-      })
     }
+
+    subtitleLines.forEach((line, index) => {
+      ctx.fillText(
+        line,
+        subTextX,
+        textTop + subLineHeight * (index + 0.5) + inkOffset,
+      )
+    })
 
     // Boîte englobante alignée sur les axes : guides et déplacement restent
     // cohérents malgré l'inclinaison.
@@ -964,18 +976,20 @@ export function renderDesign(
           ? noteLeft + noteWidth - notePadX
           : noteCenterX
     ctx.textAlign = design.alignNote
+    setFont(ctx, noteSize * noteScale, 500, UI_FAMILY, 0.04)
+    ctx.textBaseline = 'alphabetic'
+    const noteInkOffset = inkCenterOffset(ctx, noteLines)
 
     if (design.highlightNote) {
       ctx.fillStyle = noteTheme.fill
       fillRoundedRect(ctx, noteLeft, noteTop, noteWidth, noteHeight, 6)
       ctx.fillStyle = noteTheme.text
       const noteTextTop = noteTop + (noteHeight - noteTextHeight) / 2
-      setFont(ctx, noteSize * noteScale, 500, UI_FAMILY, 0.04)
       noteLines.forEach((line, index) => {
         ctx.fillText(
           line,
           noteTextX,
-          noteTextTop + noteLineHeight * (index + 0.5),
+          noteTextTop + noteLineHeight * (index + 0.5) + noteInkOffset,
         )
       })
     } else {
@@ -985,12 +999,11 @@ export function renderDesign(
         ctx.shadowOffsetY = 3
       }
       ctx.fillStyle = noteTheme.fill
-      setFont(ctx, noteSize * noteScale, 500, UI_FAMILY, 0.04)
       noteLines.forEach((line, index) => {
         ctx.fillText(
           line,
           noteTextX,
-          noteTop + noteLineHeight * (index + 0.5),
+          noteTop + noteLineHeight * (index + 0.5) + noteInkOffset,
         )
       })
     }
