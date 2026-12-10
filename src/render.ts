@@ -52,6 +52,10 @@ export interface Design {
   alignTitle: TextAlign
   alignSubtitle: TextAlign
   alignNote: TextAlign
+  /** Inclinaison de la première ligne du titre, en degrés. */
+  titleAngle: number
+  /** Inclinaison du bloc sous-titre, en degrés. */
+  subtitleAngle: number
   titleBackground: TextBackground
   subtitleBackground: TextBackground
   noteBackground: TextBackground
@@ -173,8 +177,10 @@ const TITLE_MAX_LINES: Record<Format, number> = {
 }
 /** Léger chevauchement entre les lignes du titre. */
 const TITLE_LINE_GAP = -10
-/** Angles alternés (degrés) pour un empilement légèrement désaxé. */
-const TITLE_ROTATIONS = [-1.2, 1, -0.8, 1.3]
+/** Angle par défaut de la ligne du haut du titre (en degrés). */
+export const DEFAULT_TITLE_ANGLE = -2.5
+/** Angle par défaut du bloc sous-titre (en degrés). */
+export const DEFAULT_SUBTITLE_ANGLE = 0
 
 type Ctx = CanvasRenderingContext2D & { letterSpacing?: string }
 
@@ -573,6 +579,16 @@ export function renderDesign(
     }
   }
 
+  // Encombrement du sous-titre une fois incliné, pour réserver la bonne place
+  // et empêcher qu'il dépasse du cadre.
+  const subtitleAngleRad = (design.subtitleAngle * Math.PI) / 180
+  const subtitleCos = Math.abs(Math.cos(subtitleAngleRad))
+  const subtitleSin = Math.abs(Math.sin(subtitleAngleRad))
+  const subBaseBoxWidth =
+    subBaseWidth * subtitleCos + subBaseHeight * subtitleSin
+  const subBaseBoxHeight =
+    subBaseWidth * subtitleSin + subBaseHeight * subtitleCos
+
   // Note : texte secondaire, plus petit, sous le sous-titre.
   let noteSize = 0
   let noteLines: string[] = []
@@ -616,7 +632,7 @@ export function renderDesign(
   }
 
   const noteGap = hasNote ? (hasSubtitle ? NOTE_GAP : SUB_GAP) : 0
-  const reservedForSubtitle = hasSubtitle ? SUB_GAP + subBaseHeight : 0
+  const reservedForSubtitle = hasSubtitle ? SUB_GAP + subBaseBoxHeight : 0
   const reservedForNote = hasNote ? noteGap + noteBaseHeight : 0
   const titleAreaHeight =
     availableHeight - reservedForSubtitle - reservedForNote
@@ -655,8 +671,8 @@ export function renderDesign(
   const titleBaseLineBoxHeight =
     titleBaseSize * TITLE_LINE_HEIGHT + titlePadY * 2
   const titleRotationAngles = titleLines.map((_, index) =>
-    titleBoxed
-      ? ((TITLE_ROTATIONS[index % TITLE_ROTATIONS.length] ?? 0) * Math.PI) / 180
+    titleBoxed && index === 0
+      ? (design.titleAngle * Math.PI) / 180
       : 0,
   )
   const titleBaseLineAabbs = titleLines.map((_, index) => {
@@ -694,16 +710,16 @@ export function renderDesign(
 
   const groupHeight =
     titleBaseGroupHeight +
-    (hasSubtitle ? titleSubtitleGap + subBaseHeight : 0) +
+    (hasSubtitle ? titleSubtitleGap + subBaseBoxHeight : 0) +
     (hasNote ? noteGap + noteBaseHeight : 0)
   const groupTop = contentTop + Math.max(0, (availableHeight - groupHeight) / 2)
   const titleBaseCenterY = groupTop + titleBaseGroupHeight / 2
   const subtitleBaseCenterY =
-    groupTop + titleBaseGroupHeight + titleSubtitleGap + subBaseHeight / 2
+    groupTop + titleBaseGroupHeight + titleSubtitleGap + subBaseBoxHeight / 2
   const noteBaseCenterY =
     groupTop +
     titleBaseGroupHeight +
-    (hasSubtitle ? titleSubtitleGap + subBaseHeight : 0) +
+    (hasSubtitle ? titleSubtitleGap + subBaseBoxHeight : 0) +
     noteGap +
     noteBaseHeight / 2
 
@@ -722,8 +738,8 @@ export function renderDesign(
       availableHeight - titleBaseGroupHeight - titleSubtitleGap
     subtitleMaxScale = Math.min(
       2,
-      safeWidth / Math.max(1, subBaseWidth),
-      subtitleAreaHeight / Math.max(1, subBaseHeight),
+      safeWidth / Math.max(1, subBaseBoxWidth),
+      subtitleAreaHeight / Math.max(1, subBaseBoxHeight),
     )
   }
 
@@ -790,6 +806,23 @@ export function renderDesign(
       }
     : null
 
+  // Titre : les aplats de toutes les lignes sont posés d'abord, puis les
+  // textes. Ainsi le texte d'une ligne n'est jamais masqué par l'aplat de la
+  // ligne suivante, malgré leur chevauchement.
+  if (design.highlightTitle) {
+    titleLines.forEach((_, index) => {
+      const box = titleLineBoxes[index]
+      const angle = titleRotationAngles[index] ?? 0
+
+      ctx.save()
+      ctx.translate(box.x + box.width / 2, box.y + box.height / 2)
+      ctx.rotate(angle)
+      ctx.fillStyle = titleTheme.fill
+      ctx.fillRect(-box.width / 2, -box.height / 2, box.width, box.height)
+      ctx.restore()
+    })
+  }
+
   titleLines.forEach((line, index) => {
     const box = titleLineBoxes[index]
     const angle = titleRotationAngles[index] ?? 0
@@ -800,8 +833,6 @@ export function renderDesign(
     ctx.textAlign = 'center'
 
     if (design.highlightTitle) {
-      ctx.fillStyle = titleTheme.fill
-      ctx.fillRect(-box.width / 2, -box.height / 2, box.width, box.height)
       ctx.fillStyle = titleTheme.text
     } else {
       if (design.shadowTitle) {
@@ -818,6 +849,7 @@ export function renderDesign(
   })
 
   // Sous-titre : aplat optionnel, ou texte seul avec une ombre douce.
+  // Le bloc entier (aplat + texte) peut être incliné autour de son centre.
   let subtitleBox: Box | null = null
 
   ctx.save()
@@ -830,31 +862,44 @@ export function renderDesign(
     const subWidth = subBaseWidth * subScale
     const subHeight = subBaseHeight * subScale
     const subCenterY = subtitleBaseCenterY + design.subtitleTransform.y
-    const subLeft = alignedLeft(
-      design.alignSubtitle,
-      subWidth,
-      design.subtitleTransform.x,
-      width,
-    )
-    const subCenterX = subLeft + subWidth / 2
-    const subTop = subCenterY - subHeight / 2
     const subTextHeight = subBaseTextHeight * subScale
     const subLineHeight = subtitleSize * SUB_LINE_HEIGHT * subScale
     const subPadX = design.highlightSubtitle ? SUB_PAD_X : 0
+    const subAngle = (design.subtitleAngle * Math.PI) / 180
+    const subBoxWidth =
+      subWidth * Math.abs(Math.cos(subAngle)) +
+      subHeight * Math.abs(Math.sin(subAngle))
+    const subBoxHeight =
+      subWidth * Math.abs(Math.sin(subAngle)) +
+      subHeight * Math.abs(Math.cos(subAngle))
+    // L'alignement se fait sur la boîte inclinée pour que les bords restent
+    // dans les marges, quel que soit l'angle.
+    const subLeft = alignedLeft(
+      design.alignSubtitle,
+      subBoxWidth,
+      design.subtitleTransform.x,
+      width,
+    )
+    const subCenterX = subLeft + subBoxWidth / 2
+
+    // Coordonnées relatives au centre du bloc, dans le repère incliné.
     const subTextX =
       design.alignSubtitle === 'left'
-        ? subLeft + subPadX
+        ? -subWidth / 2 + subPadX
         : design.alignSubtitle === 'right'
-          ? subLeft + subWidth - subPadX
-          : subCenterX
+          ? subWidth / 2 - subPadX
+          : 0
+
+    ctx.translate(subCenterX, subCenterY)
+    ctx.rotate(subAngle)
     ctx.textAlign = design.alignSubtitle
 
     if (design.highlightSubtitle) {
       ctx.fillStyle = subtitleTheme.fill
-      ctx.fillRect(subLeft, subTop, subWidth, subHeight)
+      ctx.fillRect(-subWidth / 2, -subHeight / 2, subWidth, subHeight)
 
       ctx.fillStyle = subtitleTheme.text
-      const textTop = subTop + (subHeight - subTextHeight) / 2
+      const textTop = -subTextHeight / 2
       setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
       subtitleLines.forEach((line, index) => {
         ctx.fillText(
@@ -863,13 +908,6 @@ export function renderDesign(
           textTop + subLineHeight * (index + 0.5),
         )
       })
-
-      subtitleBox = {
-        x: subLeft,
-        y: subTop,
-        width: subWidth,
-        height: subHeight,
-      }
     } else {
       // Pas d'aplat quand le surlignage du sous-titre est désactivé.
       if (design.shadowSubtitle) {
@@ -879,20 +917,23 @@ export function renderDesign(
       }
       ctx.fillStyle = subtitleTheme.fill
       setFont(ctx, subtitleSize * subScale, 400, SUBTITLE_FAMILY, 0.06)
+      const textTop = -subTextHeight / 2
       subtitleLines.forEach((line, index) => {
         ctx.fillText(
           line,
           subTextX,
-          subTop + subLineHeight * (index + 0.5),
+          textTop + subLineHeight * (index + 0.5),
         )
       })
+    }
 
-      subtitleBox = {
-        x: subLeft,
-        y: subTop,
-        width: subWidth,
-        height: subHeight,
-      }
+    // Boîte englobante alignée sur les axes : guides et déplacement restent
+    // cohérents malgré l'inclinaison.
+    subtitleBox = {
+      x: subCenterX - subBoxWidth / 2,
+      y: subCenterY - subBoxHeight / 2,
+      width: subBoxWidth,
+      height: subBoxHeight,
     }
   }
   ctx.restore()

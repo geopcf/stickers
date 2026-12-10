@@ -17,8 +17,10 @@ Générateur de stickers / pancartes pour la section PCF de Brie-Sénart.
 - Aplats noirs par défaut, avec choix de couleur indépendant pour le titre,
   le sous-titre et la note : noir, crème, sable, bleu nuit, rouge, orange ou
   bleu-vert.
-- Titre découpé en lignes, chacune sur son propre aplat légèrement incliné et
-  chevauchant le précédent.
+- Titre découpé en lignes, chacune sur son propre aplat chevauchant le
+  précédent. Seule la ligne du haut est inclinée, avec un angle réglable dans
+  « Position & taille » ; les textes restent toujours dessinés au-dessus des
+  aplats. Le sous-titre possède aussi son propre angle.
 - Email de la section intégré en pied de pancarte :
   `section.briesenart@seineetmarne.pcf.fr`.
 - Charte graphique : rouge `#E30613`, crème `#F4F1EA`, sable `#E7D3BC`,

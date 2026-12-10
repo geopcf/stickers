@@ -11,6 +11,8 @@ import {
   type FilterId,
 } from './filters'
 import {
+  DEFAULT_SUBTITLE_ANGLE,
+  DEFAULT_TITLE_ANGLE,
   DIMENSIONS,
   SAFE_MARGIN,
   TEXT_BACKGROUND_OPTIONS,
@@ -41,6 +43,8 @@ const shadowNote = ref(true)
 const alignTitle = ref<TextAlign>('center')
 const alignSubtitle = ref<TextAlign>('center')
 const alignNote = ref<TextAlign>('center')
+const titleAngle = ref(DEFAULT_TITLE_ANGLE)
+const subtitleAngle = ref(DEFAULT_SUBTITLE_ANGLE)
 const titleBackground = ref<TextBackground>('navy')
 const subtitleBackground = ref<TextBackground>('orange')
 const noteBackground = ref<TextBackground>('cream')
@@ -174,6 +178,8 @@ const design = computed<Design>(() => ({
   alignTitle: alignTitle.value,
   alignSubtitle: alignSubtitle.value,
   alignNote: alignNote.value,
+  titleAngle: titleAngle.value,
+  subtitleAngle: subtitleAngle.value,
   titleBackground: titleBackground.value,
   subtitleBackground: subtitleBackground.value,
   noteBackground: noteBackground.value,
@@ -1001,7 +1007,7 @@ async function download() {
           </div>
         </details>
 
-        <details class="group">
+        <details class="group" open>
           <summary>
             <span>Position &amp; taille</span>
             <span class="group-value">glisser-déposer</span>
@@ -1029,6 +1035,28 @@ async function download() {
                 :max="Math.max(0.5, layout.titleMaxScale)"
                 step="0.01"
                 aria-label="Taille du titre"
+              />
+              <div class="text-control-head angle-head">
+                <span>
+                  Angle <span class="hint">ligne du haut</span>
+                </span>
+                <span class="scale-value">
+                  {{ titleAngle.toFixed(1).replace('.', ',') }}°
+                </span>
+              </div>
+              <input
+                v-model.number="titleAngle"
+                type="range"
+                min="-12"
+                max="12"
+                step="0.1"
+                :disabled="!highlightTitle"
+                :title="
+                  highlightTitle
+                    ? 'Angle de la ligne du haut'
+                    : 'Activez le surlignage du titre pour incliner la ligne'
+                "
+                aria-label="Angle de la ligne du haut du titre"
               />
               <div
                 class="align-options"
@@ -1082,6 +1110,20 @@ async function download() {
                 :max="Math.max(0.5, layout.subtitleMaxScale)"
                 step="0.01"
                 aria-label="Taille du sous-titre"
+              />
+              <div class="text-control-head angle-head">
+                <span>Angle</span>
+                <span class="scale-value">
+                  {{ subtitleAngle.toFixed(1).replace('.', ',') }}°
+                </span>
+              </div>
+              <input
+                v-model.number="subtitleAngle"
+                type="range"
+                min="-12"
+                max="12"
+                step="0.1"
+                aria-label="Angle du sous-titre"
               />
               <div
                 class="align-options"
@@ -1213,3 +1255,4 @@ async function download() {
     </main>
   </div>
 </template>
+
