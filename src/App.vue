@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {
   BACKGROUNDS,
   DEFAULT_BACKGROUND,
@@ -88,6 +88,26 @@ const layout = ref<RenderResult>({
   noteMaxScale: 2,
 })
 const selected = ref<TextKey | null>(null)
+
+// Protection par mot de passe volontairement simple : le mot de passe est
+// présent en clair dans le code. À changer ici.
+const SITE_PASSWORD = 'pancarte'
+const UNLOCK_KEY = 'pancarte:unlocked'
+
+const unlocked = ref(sessionStorage.getItem(UNLOCK_KEY) === '1')
+const password = ref('')
+const passwordError = ref(false)
+
+function unlock() {
+  if (password.value === SITE_PASSWORD) {
+    unlocked.value = true
+    passwordError.value = false
+    password.value = ''
+    sessionStorage.setItem(UNLOCK_KEY, '1')
+  } else {
+    passwordError.value = true
+  }
+}
 
 interface DragState {
   pointerId: number
@@ -405,6 +425,13 @@ onMounted(async () => {
   draw()
 })
 
+// Le canvas n'est monté qu'une fois le site déverrouillé.
+watch(unlocked, async (open) => {
+  if (!open) return
+  await nextTick()
+  draw()
+})
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
@@ -573,7 +600,32 @@ async function download() {
 </script>
 
 <template>
-  <div class="app">
+  <div v-if="!unlocked" class="lock">
+    <form class="lock-card" @submit.prevent="unlock">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        Pancarte
+      </div>
+      <p class="lock-hint">
+        Cette application est protégée. Saisissez le mot de passe pour
+        continuer.
+      </p>
+      <input
+        v-model="password"
+        type="password"
+        placeholder="Mot de passe"
+        autocomplete="current-password"
+        aria-label="Mot de passe"
+        autofocus
+      />
+      <button type="submit" class="download">Entrer</button>
+      <p v-if="passwordError" class="lock-error" role="alert">
+        Mot de passe incorrect.
+      </p>
+    </form>
+  </div>
+
+  <div v-else class="app">
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
