@@ -5,86 +5,83 @@
  * ne pas ralentir l'aperçu pendant la saisie ou le déplacement des textes.
  * L'intensité est gérée par le rendu (mélange avec l'image d'origine), ce qui
  * permet de faire varier le curseur sans recalculer le filtre.
+ *
+ * La famille s'articule autour de la « Bichromie rouge » et de la
+ * « Sérigraphie » (réglable : encre complémentaire, aplats, densité), et se
+ * prolonge par des textures procédurales discrètes (papier, béton) qui
+ * restent lisibles sur un fond uni.
  */
 
 export type FilterId =
   | 'none'
-  | 'sepia'
-  | 'mono'
-  | 'contrast'
-  | 'faded'
   | 'duotone-red'
-  | 'duotone-night'
-  | 'negative'
-  | 'solarize'
+  | 'duotone-red-inverted'
   | 'poster'
-  | 'stencil'
-  | 'riso'
-  | 'halftone'
-  | 'hatching'
-  | 'grain'
-  | 'vignette'
-  | 'pixelate'
-  | 'kaleidoscope'
-  | 'waves'
+  | 'paper'
+  | 'concrete'
+
+export type PosterAccent =
+  | 'red'
+  | 'orange'
+  | 'gold'
+  | 'teal'
+  | 'navy'
+  | 'rose'
+  | 'plum'
+  | 'white'
+  | 'black'
+
+export const POSTER_ACCENTS: {
+  value: PosterAccent
+  label: string
+  color: string
+}[] = [
+  { value: 'red', label: 'Rouge', color: '#E30613' },
+  { value: 'orange', label: 'Orange', color: '#F4971C' },
+  { value: 'gold', label: 'Jaune doré', color: '#E9B949' },
+  { value: 'teal', label: 'Bleu-vert', color: '#138277' },
+  { value: 'navy', label: 'Bleu nuit', color: '#1F2E50' },
+  { value: 'rose', label: 'Rose', color: '#E8A0AC' },
+  { value: 'plum', label: 'Prune', color: '#5B3A63' },
+  { value: 'white', label: 'Blanc', color: '#F4F1EA' },
+  { value: 'black', label: 'Noir', color: '#0B0B0B' },
+]
+
+export interface PosterOptions {
+  accent: PosterAccent
+  /** Nombre d'aplats de la sérigraphie (3 à 7). */
+  levels: number
+  /** Part d'encre complémentaire dans les ombres (0 à 1). */
+  density: number
+}
+
+export const DEFAULT_POSTER_OPTIONS: PosterOptions = {
+  accent: 'red',
+  levels: 5,
+  density: 0.6,
+}
 
 export const FILTER_OPTIONS: { value: FilterId; label: string }[] = [
   { value: 'none', label: 'Aucun' },
-  { value: 'sepia', label: 'Sépia' },
-  { value: 'mono', label: 'Noir & blanc' },
-  { value: 'contrast', label: 'Contraste' },
-  { value: 'faded', label: 'Délavé' },
   { value: 'duotone-red', label: 'Bichromie rouge' },
-  { value: 'duotone-night', label: 'Bichromie nuit' },
-  { value: 'negative', label: 'Négatif' },
-  { value: 'solarize', label: 'Solarisation' },
+  { value: 'duotone-red-inverted', label: 'Bichromie inversée' },
   { value: 'poster', label: 'Sérigraphie' },
-  { value: 'stencil', label: 'Pochoir' },
-  { value: 'riso', label: 'Riso' },
-  { value: 'halftone', label: 'Trame' },
-  { value: 'hatching', label: 'Hachures' },
-  { value: 'grain', label: 'Grain papier' },
-  { value: 'vignette', label: 'Vignette' },
-  { value: 'pixelate', label: 'Mosaïque' },
-  { value: 'kaleidoscope', label: 'Kaléidoscope' },
-  { value: 'waves', label: 'Ondulation' },
+  { value: 'paper', label: 'Papier' },
+  { value: 'concrete', label: 'Béton' },
 ]
 
-/** Filtres réalisables directement avec le filtre natif du canvas. */
-const CSS_FILTERS: Partial<Record<FilterId, string>> = {
-  sepia: 'sepia(0.9) contrast(1.04)',
-  mono: 'grayscale(1) contrast(1.16)',
-  contrast: 'contrast(1.3) saturate(1.08)',
-  faded: 'saturate(0.45) brightness(1.1) contrast(0.9)',
-}
+/** Papier crème et encre rouge de la charte. */
+const PAPER = '#F4F1EA'
+const INK = '#E30613'
+const SHADOW = '#0B0B0B'
 
-/** Rampe de couleurs des bichromies (ombres → tons moyens → lumières). */
-const DUOTONE_STOPS: Partial<Record<FilterId, [number, string][]>> = {
-  'duotone-red': [
-    [0, '#1A0204'],
-    [0.42, '#B80510'],
-    [0.78, '#E30613'],
-    [1, '#F4F1EA'],
-  ],
-  'duotone-night': [
-    [0, '#0B0B0B'],
-    [0.5, '#1F2E50'],
-    [0.82, '#8A93A8'],
-    [1, '#F4F1EA'],
-  ],
-}
-
-const HALFTONE_PAPER = '#F4F1EA'
-const HALFTONE_INK = '#3B0A0D'
-
-/** Cinq aplats de la charte, du plus sombre au plus clair. */
-const POSTER_COLORS = ['#14090A', '#7A0210', '#E30613', '#E7D3BC', '#F4F1EA']
-
-const STENCIL_PAPER = '#F4F1EA'
-const STENCIL_INK = '#14090A'
-
-const HATCHING_PAPER = '#F4F1EA'
-const HATCHING_INK = '#1B0C0A'
+/** Rampe signature : ombres brûlées, rouge PCF, lumière crème. */
+const RED_RAMP: [number, string][] = [
+  [0, '#1A0204'],
+  [0.42, '#B80510'],
+  [0.78, INK],
+  [1, PAPER],
+]
 
 interface Size {
   width: number
@@ -155,40 +152,47 @@ function rampColor(stops: [number, string][], luminance: number) {
   return colors[colors.length - 1].rgb
 }
 
+/** Luminance perçue d'un pixel (0 à 1). */
+function pixelLuminance(data: Uint8ClampedArray, index: number) {
+  return (
+    (0.2126 * data[index] +
+      0.7152 * data[index + 1] +
+      0.0722 * data[index + 2]) /
+    255
+  )
+}
+
+/** Rampe précalculée (256 entrées) pour éviter un mélange par pixel. */
+function rampTable(stops: [number, string][]) {
+  const table = new Uint8ClampedArray(256 * 3)
+  for (let i = 0; i < 256; i += 1) {
+    const [r, g, b] = rampColor(stops, i / 255)
+    table[i * 3] = r
+    table[i * 3 + 1] = g
+    table[i * 3 + 2] = b
+  }
+  return table
+}
+
 /**
  * Bichromie : la luminance de chaque pixel est projetée sur une rampe de
  * couleurs de la charte. Rendu « affiche sérigraphiée » garanti.
- * Le filtre « Négatif » utilise la même rampe avec une luminance inversée.
+ * `inverted` retourne la rampe pour un rendu en négatif.
  */
 function applyRamp(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   stops: [number, string][],
-  invert = false,
+  inverted = false,
 ) {
   const image = ctx.getImageData(0, 0, width, height)
   const data = image.data
-  // Rampe précalculée (256 entrées) pour éviter un mélange par pixel.
-  const ramp = new Uint8ClampedArray(256 * 3)
-  for (let i = 0; i < 256; i += 1) {
-    const [r, g, b] = rampColor(stops, i / 255)
-    ramp[i * 3] = r
-    ramp[i * 3 + 1] = g
-    ramp[i * 3 + 2] = b
-  }
+  const ramp = rampTable(stops)
 
   for (let i = 0; i < data.length; i += 4) {
-    const luminance = Math.max(
-      0,
-      Math.min(
-        255,
-        Math.round(
-          0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2],
-        ),
-      ),
-    )
-    const index = invert ? 255 - luminance : luminance
+    const value = Math.round(pixelLuminance(data, i) * 255)
+    const index = inverted ? 255 - value : value
     data[i] = ramp[index * 3]
     data[i + 1] = ramp[index * 3 + 1]
     data[i + 2] = ramp[index * 3 + 2]
@@ -197,105 +201,83 @@ function applyRamp(
   ctx.putImageData(image, 0, 0)
 }
 
-/** Trame : points d'encre dont le rayon dépend de la densité du visuel. */
-function applyHalftone(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const cell = Math.max(2, Math.round(Math.min(width, height) / 160))
-  const columns = Math.ceil(width / cell)
-  const rows = Math.ceil(height / cell)
-
-  const sample = document.createElement('canvas')
-  sample.width = columns
-  sample.height = rows
-  const sampleCtx = sample.getContext('2d')
-  if (!sampleCtx) return
-  sampleCtx.imageSmoothingEnabled = true
-  sampleCtx.drawImage(ctx.canvas, 0, 0, columns, rows)
-  const pixels = sampleCtx.getImageData(0, 0, columns, rows).data
-
-  ctx.save()
-  ctx.fillStyle = HALFTONE_PAPER
-  ctx.fillRect(0, 0, width, height)
-  ctx.fillStyle = HALFTONE_INK
-  for (let row = 0; row < rows; row += 1) {
-    const offset = row % 2 === 0 ? 0 : cell / 2
-    for (let column = 0; column < columns; column += 1) {
-      const index = (row * columns + column) * 4
-      const luminance =
-        (0.2126 * pixels[index] +
-          0.7152 * pixels[index + 1] +
-          0.0722 * pixels[index + 2]) /
-        255
-      const radius = Math.sqrt(1 - luminance) * cell * 0.68
-      if (radius < 0.25) continue
-      ctx.beginPath()
-      ctx.arc(
-        column * cell + cell / 2 + offset,
-        row * cell + cell / 2,
-        radius,
-        0,
-        Math.PI * 2,
-      )
-      ctx.fill()
-    }
-  }
-  ctx.restore()
-}
-
-/**
- * Hachures : gravure au trait. Des lignes diagonales s'épaississent dans les
- * ombres et disparaissent dans les lumières.
- */
-function applyHatching(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const spacing = Math.max(3, Math.round(Math.min(width, height) / 110))
-  const image = ctx.getImageData(0, 0, width, height)
-  const data = image.data
-  const paper = parseColor(HATCHING_PAPER)
-  const ink = parseColor(HATCHING_INK)
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const index = (y * width + x) * 4
-      const luminance =
-        (0.2126 * data[index] +
-          0.7152 * data[index + 1] +
-          0.0722 * data[index + 2]) /
-        255
-      const thickness = (1 - luminance) * spacing * 1.05
-      const dark = (x + y) % spacing < thickness
-      const color = dark ? ink : paper
-      data[index] = color[0]
-      data[index + 1] = color[1]
-      data[index + 2] = color[2]
-      data[index + 3] = 255
-    }
-  }
-
-  ctx.putImageData(image, 0, 0)
-}
-
-/**
- * Sérigraphie : posterisation sur cinq aplats de la charte, du noir profond
- * au crème. Le rendu est volontairement dur, comme une impression en couches.
- */
-function applyPoster(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const image = ctx.getImageData(0, 0, width, height)
-  const data = image.data
-  const palette = POSTER_COLORS.map(parseColor)
-
+/** Couleur moyenne du visuel, utilisée pour teinter les aplats du pochoir. */
+function averageColor(data: Uint8ClampedArray): [number, number, number] {
+  let red = 0
+  let green = 0
+  let blue = 0
   for (let i = 0; i < data.length; i += 4) {
-    const luminance =
-      (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255
-    const level = Math.min(
-      palette.length - 1,
-      Math.max(0, Math.round(luminance * (palette.length - 1))),
+    red += data[i]
+    green += data[i + 1]
+    blue += data[i + 2]
+  }
+  const count = data.length / 4 || 1
+  return [red / count, green / count, blue / count]
+}
+
+/** Luminance perçue d'une couleur RGB (0 à 1). */
+function colorLuminance(color: number[]) {
+  return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255
+}
+
+/** Échantillonne une rampe de couleurs à une position (0 à 1). */
+function sampleRamp(keys: number[][], position: number) {
+  const scaled = position * (keys.length - 1)
+  const index = Math.min(keys.length - 2, Math.floor(scaled))
+  return mixColor(keys[index], keys[index + 1], scaled - index)
+}
+
+/**
+ * Sérigraphie : les tons sont réduits à des aplats francs. La palette est
+ * d'abord une rampe monochrome de la couleur dominante du visuel (du plus
+ * sombre au papier), dans laquelle l'encre complémentaire est dosée : forte
+ * dans les ombres, nulle dans les lumières. Le fond garde donc sa dominante
+ * et l'encre vient seulement la teinter.
+ *
+ * `levels` règle le nombre d'aplats, `density` la part d'encre.
+ */
+function applyPoster(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  options: PosterOptions,
+) {
+  const image = ctx.getImageData(0, 0, width, height)
+  const data = image.data
+
+  const accent =
+    POSTER_ACCENTS.find((option) => option.value === options.accent)?.color ??
+    INK
+  const accentRgb = parseColor(accent)
+  const average = averageColor(data)
+  const paper = parseColor(PAPER)
+  const shadow = parseColor(SHADOW)
+
+  // Rampe de base : la dominante du visuel, de l'ombre au papier.
+  const base = [
+    mixColor(average, shadow, 0.7),
+    mixColor(average, shadow, 0.3),
+    mixColor(average, paper, 0.25),
+    mixColor(average, paper, 0.6),
+    mixColor(average, paper, 0.9),
+  ].sort((a, b) => colorLuminance(a) - colorLuminance(b))
+
+  const count = Math.max(2, Math.min(8, Math.round(options.levels)))
+  const density = Math.max(0, Math.min(1, options.density))
+
+  const palette = Array.from({ length: count }, (_, index) => {
+    const position = index / (count - 1)
+    const tone = sampleRamp(base, position)
+    // L'encre s'efface à mesure que les tons s'éclaircissent.
+    const weight = density * (1 - position) ** 2
+    return mixColor(tone, accentRgb, weight)
+  }).sort((a, b) => colorLuminance(a) - colorLuminance(b))
+
+  const levels = palette.length - 1
+  for (let i = 0; i < data.length; i += 4) {
+    const level = Math.max(
+      0,
+      Math.min(levels, Math.round(pixelLuminance(data, i) * levels)),
     )
     const color = palette[level]
     data[i] = color[0]
@@ -306,226 +288,119 @@ function applyPoster(ctx: CanvasRenderingContext2D, width: number, height: numbe
   ctx.putImageData(image, 0, 0)
 }
 
-/** Pochoir : deux tons francs, comme une découpe au cutter. */
-function applyStencil(
+/** Bruit de valeur déterministe (0 à 1), pour les textures procédurales. */
+function hashNoise(x: number, y: number, seed: number) {
+  let hash =
+    Math.imul(x | 0, 374761393) ^
+    Math.imul(y | 0, 668265263) ^
+    Math.imul(seed | 0, 1442695041)
+  hash = Math.imul(hash ^ (hash >>> 13), 1274126177)
+  hash ^= hash >>> 16
+  return (hash >>> 0) / 4294967296
+}
+
+/** Bruit lissé entre quatre sommets entiers. */
+function smoothNoise(x: number, y: number, seed: number) {
+  const xi = Math.floor(x)
+  const yi = Math.floor(y)
+  const xf = x - xi
+  const yf = y - yi
+  const u = xf * xf * (3 - 2 * xf)
+  const v = yf * yf * (3 - 2 * yf)
+  const a = hashNoise(xi, yi, seed)
+  const b = hashNoise(xi + 1, yi, seed)
+  const c = hashNoise(xi, yi + 1, seed)
+  const d = hashNoise(xi + 1, yi + 1, seed)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+
+/** Bruit fractal (plusieurs octaves), normalisé de 0 à 1. */
+function fbm(x: number, y: number, octaves: number, seed: number) {
+  let total = 0
+  let amplitude = 0.5
+  let frequency = 1
+  let maximum = 0
+  for (let i = 0; i < octaves; i += 1) {
+    total += smoothNoise(x * frequency, y * frequency, seed + i) * amplitude
+    maximum += amplitude
+    frequency *= 2
+    amplitude *= 0.5
+  }
+  return total / maximum
+}
+
+type TextureShade = (
+  x: number,
+  y: number,
+  scale: number,
+  red: number,
+  green: number,
+  blue: number,
+  delta: number[],
+) => void
+
+/**
+ * Applique une texture procédurale au visuel : la fonction `shade` remplit
+ * `delta` avec l'écart à ajouter à chaque canal. L'échelle est relative à la
+ * taille du rendu pour que l'aperçu et l'export soient identiques.
+ */
+function applyTexture(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
+  shade: TextureShade,
 ) {
   const image = ctx.getImageData(0, 0, width, height)
   const data = image.data
-  const paper = parseColor(STENCIL_PAPER)
-  const ink = parseColor(STENCIL_INK)
-  const threshold = 0.52
+  const scale = Math.min(width, height) / 300
+  const delta = [0, 0, 0]
 
-  for (let i = 0; i < data.length; i += 4) {
-    const luminance =
-      (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255
-    const color = luminance > threshold ? paper : ink
-    data[i] = color[0]
-    data[i + 1] = color[1]
-    data[i + 2] = color[2]
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      shade(x, y, scale, data[index], data[index + 1], data[index + 2], delta)
+      data[index] = Math.max(0, Math.min(255, data[index] + delta[0]))
+      data[index + 1] = Math.max(0, Math.min(255, data[index + 1] + delta[1]))
+      data[index + 2] = Math.max(0, Math.min(255, data[index + 2] + delta[2]))
+    }
   }
 
   ctx.putImageData(image, 0, 0)
 }
 
 /**
- * Riso : décalage des canaux rouge et bleu, comme un mauvais repérage
- * d'impression. Les bords se teintent de franges colorées.
+ * Papier : fibres étirées horizontalement et grain fin, légèrement chaud,
+ * comme une feuille d'impression.
  */
-function applyRiso(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const source = ctx.getImageData(0, 0, width, height)
-  const data = source.data
-  const out = ctx.createImageData(width, height)
-  const pixels = out.data
-  const offsetX = Math.max(2, Math.round(width / 260))
-  const offsetY = Math.max(1, Math.round(offsetX / 2))
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const index = (y * width + x) * 4
-      const redX = Math.min(width - 1, x + offsetX)
-      const blueY = Math.min(height - 1, y + offsetY)
-      const blueX = Math.max(0, x - offsetX)
-      const redIndex = (y * width + redX) * 4
-      const blueIndex = (blueY * width + blueX) * 4
-
-      pixels[index] = data[redIndex]
-      pixels[index + 1] = data[index + 1]
-      pixels[index + 2] = data[blueIndex + 2]
-      pixels[index + 3] = 255
-    }
-  }
-
-  ctx.putImageData(out, 0, 0)
+function applyPaper(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  applyTexture(ctx, width, height, (x, y, scale, _r, _g, _b, delta) => {
+    const fibers = fbm(x / (7 * scale), y / (1.6 * scale), 3, 11) - 0.5
+    const grain = fbm(x / (1.8 * scale), y / (1.8 * scale), 2, 23) - 0.5
+    const value = fibers * 26 + grain * 18
+    delta[0] = value * 1.04
+    delta[1] = value
+    delta[2] = value * 0.92
+  })
 }
 
-/** Solarisation : les hautes lumières sont inversées, l'image devient étrange. */
-function applySolarize(
+/**
+ * Béton : grandes taches diffuses et grain serré, avec une légère
+ * désaturation, comme un mur de ciment brut.
+ */
+function applyConcrete(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
 ) {
-  const image = ctx.getImageData(0, 0, width, height)
-  const data = image.data
-
-  for (let i = 0; i < data.length; i += 4) {
-    const luminance =
-      (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255
-    if (luminance > 0.55) {
-      data[i] = 255 - data[i]
-      data[i + 1] = 255 - data[i + 1]
-      data[i + 2] = 255 - data[i + 2]
-    }
-  }
-
-  ctx.putImageData(image, 0, 0)
-}
-
-/** Grain fin, façon impression sur papier, tuilé pour rester léger. */
-function applyGrain(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const tile = document.createElement('canvas')
-  tile.width = 128
-  tile.height = 128
-  const tileCtx = tile.getContext('2d')
-  if (!tileCtx) return
-  const noise = tileCtx.createImageData(tile.width, tile.height)
-  const data = noise.data
-  for (let i = 0; i < data.length; i += 4) {
-    const value = 100 + Math.random() * 100
-    data[i] = value
-    data[i + 1] = value
-    data[i + 2] = value
-    data[i + 3] = 255
-  }
-  tileCtx.putImageData(noise, 0, 0)
-
-  const pattern = ctx.createPattern(tile, 'repeat')
-  if (!pattern) return
-  ctx.save()
-  ctx.globalCompositeOperation = 'overlay'
-  ctx.globalAlpha = 0.4
-  ctx.fillStyle = pattern
-  ctx.fillRect(0, 0, width, height)
-  ctx.restore()
-}
-
-/** Vignette sombre qui recentre le regard sur le texte. */
-function applyVignette(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const centerX = width / 2
-  const centerY = height / 2
-  const gradient = ctx.createRadialGradient(
-    centerX,
-    centerY,
-    Math.min(width, height) * 0.32,
-    centerX,
-    centerY,
-    Math.hypot(width, height) * 0.62,
-  )
-  gradient.addColorStop(0, 'rgba(11, 11, 11, 0)')
-  gradient.addColorStop(0.65, 'rgba(11, 11, 11, 0.28)')
-  gradient.addColorStop(1, 'rgba(11, 11, 11, 0.82)')
-  ctx.save()
-  ctx.fillStyle = gradient
-  ctx.fillRect(0, 0, width, height)
-  ctx.restore()
-}
-
-/** Mosaïque : pixelisation franche, l'image devient une grille de blocs. */
-function applyPixelate(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const block = Math.max(4, Math.round(Math.min(width, height) / 44))
-  const columns = Math.max(1, Math.round(width / block))
-  const rows = Math.max(1, Math.round(height / block))
-
-  const small = document.createElement('canvas')
-  small.width = columns
-  small.height = rows
-  const smallCtx = small.getContext('2d')
-  if (!smallCtx) return
-  smallCtx.drawImage(ctx.canvas, 0, 0, columns, rows)
-
-  ctx.clearRect(0, 0, width, height)
-  ctx.save()
-  ctx.imageSmoothingEnabled = false
-  ctx.filter = 'saturate(1.15) contrast(1.06)'
-  ctx.drawImage(small, 0, 0, width, height)
-  ctx.restore()
-}
-
-/** Kaléidoscope : les quatre quadrants sont mis en miroir. */
-function applyKaleidoscope(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-) {
-  const source = document.createElement('canvas')
-  source.width = width
-  source.height = height
-  const sourceCtx = source.getContext('2d')
-  if (!sourceCtx) return
-  sourceCtx.drawImage(ctx.canvas, 0, 0)
-
-  const halfWidth = width / 2
-  const halfHeight = height / 2
-  ctx.clearRect(0, 0, width, height)
-
-  const quadrants: [number, number, number, number][] = [
-    [0, 0, 1, 1],
-    [width, 0, -1, 1],
-    [0, height, 1, -1],
-    [width, height, -1, -1],
-  ]
-  for (const [x, y, scaleX, scaleY] of quadrants) {
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.scale(scaleX, scaleY)
-    ctx.drawImage(
-      source,
-      0,
-      0,
-      halfWidth,
-      halfHeight,
-      0,
-      0,
-      halfWidth,
-      halfHeight,
-    )
-    ctx.restore()
-  }
-}
-
-/** Ondulation : chaque ligne est décalée en sinus, comme un drapeau agité. */
-function applyWaves(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const source = ctx.getImageData(0, 0, width, height)
-  const data = source.data
-  const out = ctx.createImageData(width, height)
-  const pixels = out.data
-  const amplitude = width * 0.03
-  const period = Math.max(1, height / 5.5)
-
-  for (let y = 0; y < height; y += 1) {
-    const shift = Math.sin((y / period) * Math.PI * 2) * amplitude
-    for (let x = 0; x < width; x += 1) {
-      const sourceX = Math.max(0, Math.min(width - 1, Math.round(x + shift)))
-      const sourceIndex = (y * width + sourceX) * 4
-      const index = (y * width + x) * 4
-      pixels[index] = data[sourceIndex]
-      pixels[index + 1] = data[sourceIndex + 1]
-      pixels[index + 2] = data[sourceIndex + 2]
-      pixels[index + 3] = 255
-    }
-  }
-
-  ctx.putImageData(out, 0, 0)
+  applyTexture(ctx, width, height, (x, y, scale, red, green, blue, delta) => {
+    const stain = fbm(x / (110 * scale), y / (110 * scale), 4, 37) - 0.5
+    const grain = fbm(x / (2.4 * scale), y / (2.4 * scale), 3, 51) - 0.5
+    const value = stain * 64 + grain * 24
+    const gray = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    delta[0] = value + (gray - red) * 0.18
+    delta[1] = value + (gray - green) * 0.18
+    delta[2] = value + (gray - blue) * 0.18
+  })
 }
 
 /**
@@ -538,6 +413,7 @@ export function renderFilteredImage(
   filter: FilterId,
   width: number,
   height: number,
+  poster: PosterOptions = DEFAULT_POSTER_OPTIONS,
 ): HTMLCanvasElement | null {
   if (width <= 0 || height <= 0) return null
   const source = sourceSize(image)
@@ -549,38 +425,45 @@ export function renderFilteredImage(
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
-  const cssFilter = CSS_FILTERS[filter]
-  if (cssFilter) ctx.filter = cssFilter
   drawCover(ctx, image, source, width, height)
-  ctx.filter = 'none'
 
-  const duotone = DUOTONE_STOPS[filter]
-  if (duotone) applyRamp(ctx, width, height, duotone)
-  else if (filter === 'negative')
-    applyRamp(ctx, width, height, DUOTONE_STOPS['duotone-red']!, true)
-  else if (filter === 'halftone') applyHalftone(ctx, width, height)
-  else if (filter === 'hatching') applyHatching(ctx, width, height)
-  else if (filter === 'poster') applyPoster(ctx, width, height)
-  else if (filter === 'stencil') applyStencil(ctx, width, height)
-  else if (filter === 'riso') applyRiso(ctx, width, height)
-  else if (filter === 'solarize') applySolarize(ctx, width, height)
-  else if (filter === 'grain') applyGrain(ctx, width, height)
-  else if (filter === 'vignette') applyVignette(ctx, width, height)
-  else if (filter === 'pixelate') applyPixelate(ctx, width, height)
-  else if (filter === 'kaleidoscope') applyKaleidoscope(ctx, width, height)
-  else if (filter === 'waves') applyWaves(ctx, width, height)
+  switch (filter) {
+    case 'duotone-red':
+      applyRamp(ctx, width, height, RED_RAMP)
+      break
+    case 'duotone-red-inverted':
+      applyRamp(ctx, width, height, RED_RAMP, true)
+      break
+    case 'poster':
+      applyPoster(ctx, width, height, poster)
+      break
+    case 'paper':
+      applyPaper(ctx, width, height)
+      break
+    case 'concrete':
+      applyConcrete(ctx, width, height)
+      break
+  }
 
   return canvas
 }
 
 const MAX_CACHE_PER_IMAGE = 4
 
-/** Cache des filtres pleine résolution, par image et par filtre (LRU simple). */
-const cache = new WeakMap<HTMLImageElement, Map<FilterId, HTMLCanvasElement>>()
+/** Clé de cache : la sérigraphie dépend aussi de ses réglages. */
+function cacheKey(filter: FilterId, poster: PosterOptions) {
+  return filter === 'poster'
+    ? `${filter}:${poster.accent}:${poster.levels}:${poster.density}`
+    : filter
+}
+
+/** Cache des filtres pleine résolution, par image et par réglage (LRU simple). */
+const cache = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>()
 
 export function getFilteredImage(
   image: HTMLImageElement,
   filter: FilterId,
+  poster: PosterOptions = DEFAULT_POSTER_OPTIONS,
 ): HTMLCanvasElement | null {
   if (filter === 'none') return null
   const source = sourceSize(image)
@@ -592,10 +475,11 @@ export function getFilteredImage(
     cache.set(image, entries)
   }
 
-  const cached = entries.get(filter)
+  const key = cacheKey(filter, poster)
+  const cached = entries.get(key)
   if (cached) {
-    entries.delete(filter)
-    entries.set(filter, cached)
+    entries.delete(key)
+    entries.set(key, cached)
     return cached
   }
 
@@ -604,9 +488,10 @@ export function getFilteredImage(
     filter,
     source.width,
     source.height,
+    poster,
   )
   if (!rendered) return null
-  entries.set(filter, rendered)
+  entries.set(key, rendered)
   if (entries.size > MAX_CACHE_PER_IMAGE) {
     const oldest = entries.keys().next().value
     if (oldest) entries.delete(oldest)

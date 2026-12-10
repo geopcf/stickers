@@ -40,6 +40,41 @@ const SOURCES: BackgroundSource[] = [
     file: 'vivre3',
   },
   {
+    id: 'vivre-4',
+    label: 'Vivre IV',
+    file: 'vivre4',
+  },
+  {
+    id: 'vivre-5',
+    label: 'Vivre V',
+    file: 'vivre5',
+  },
+  {
+    id: 'vivre-6',
+    label: 'Vivre VI',
+    file: 'vivre6',
+  },
+  {
+    id: 'vivre-7',
+    label: 'Vivre VII',
+    file: 'vivre7',
+  },
+  {
+    id: 'vivre-8',
+    label: 'Vivre VIII',
+    file: 'vivre8',
+  },
+  {
+    id: 'vivre-9',
+    label: 'Vivre IX',
+    file: 'vivre9',
+  },
+  {
+    id: 'vivre-10',
+    label: 'Vivre X',
+    file: 'vivre10',
+  },
+  {
     id: 'produire',
     label: 'Produire',
     file: 'produire',
@@ -204,6 +239,15 @@ const PLAIN_SOURCES: PlainSource[] = [
   { id: 'uni-orange', label: 'Orange grainé', color: '#F4971C' },
   { id: 'uni-bleu-vert', label: 'Bleu-vert grainé', color: '#138277' },
   { id: 'uni-noir', label: 'Noir grainé', color: '#0B0B0B' },
+  // Teintes complémentaires, appariées : doré/prune, ciel/bordeaux,
+  // forêt/rose, puis l'ardoise comme neutre.
+  { id: 'uni-jaune-dore', label: 'Jaune doré grainé', color: '#E9B949' },
+  { id: 'uni-prune', label: 'Prune grainé', color: '#5B3A63' },
+  { id: 'uni-bleu-ciel', label: 'Bleu ciel grainé', color: '#8FB8D8' },
+  { id: 'uni-bordeaux', label: 'Bordeaux grainé', color: '#7E1F2D' },
+  { id: 'uni-vert-foret', label: 'Vert forêt grainé', color: '#2C5F45' },
+  { id: 'uni-rose', label: 'Rose grainé', color: '#E8A0AC' },
+  { id: 'uni-gris-ardoise', label: 'Gris ardoise grainé', color: '#4A5568' },
 ]
 
 function asset(path: string) {

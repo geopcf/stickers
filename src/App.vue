@@ -7,8 +7,10 @@ import {
 } from './backgrounds'
 import {
   FILTER_OPTIONS,
+  POSTER_ACCENTS,
   renderFilteredImage,
   type FilterId,
+  type PosterAccent,
 } from './filters'
 import {
   DEFAULT_SUBTITLE_ANGLE,
@@ -52,6 +54,9 @@ const backgroundId = ref(DEFAULT_BACKGROUND)
 const showAiBackgrounds = ref(false)
 const backgroundFilter = ref<FilterId>('duotone-red')
 const filterIntensity = ref(0.85)
+const posterAccent = ref<PosterAccent>('red')
+const posterLevels = ref(5)
+const posterDensity = ref(0.6)
 const filterPreviews = ref<Partial<Record<FilterId, string>>>({})
 const backgroundImage = ref<HTMLImageElement | null>(null)
 const logoImage = ref<HTMLImageElement | null>(null)
@@ -208,6 +213,9 @@ const design = computed<Design>(() => ({
   noteTransform: { ...noteTransform },
   backgroundFilter: backgroundFilter.value,
   filterIntensity: filterIntensity.value,
+  posterAccent: posterAccent.value,
+  posterLevels: posterLevels.value,
+  posterDensity: posterDensity.value,
 }))
 
 function backgroundSwatch(value: TextBackground) {
@@ -327,6 +335,7 @@ async function buildFilterPreviews() {
       option.value,
       PREVIEW_SIZE.width,
       PREVIEW_SIZE.height,
+      { accent: posterAccent.value, levels: posterLevels.value, density: posterDensity.value },
     )
     if (request !== previewRequest) return
     if (canvas) {
@@ -383,6 +392,11 @@ watch(backgroundId, (id) => {
 })
 
 watch(backgroundImage, () => {
+  void buildFilterPreviews()
+})
+
+// Les réglages de la sérigraphie changent ses aperçus.
+watch([posterAccent, posterLevels, posterDensity], () => {
   void buildFilterPreviews()
 })
 
@@ -590,7 +604,10 @@ async function download() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${slugify(title.value) || 'pancarte'}.png`
+    const formatLabel =
+      formats.find((item) => item.value === format.value)?.label ??
+      format.value
+    link.download = `${slugify(title.value) || 'pancarte'} (${slugify(formatLabel)}).png`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -970,6 +987,64 @@ async function download() {
                 aria-label="Intensité du filtre"
               />
             </div>
+
+            <template v-if="backgroundFilter === 'poster'">
+              <div class="field">
+                <span class="label">Encre complémentaire</span>
+                <div
+                  class="color-options"
+                  role="group"
+                  aria-label="Encre de la sérigraphie"
+                >
+                  <button
+                    v-for="option in POSTER_ACCENTS"
+                    :key="option.value"
+                    type="button"
+                    class="color-option"
+                    :class="{ active: posterAccent === option.value }"
+                    :style="{ '--swatch': option.color }"
+                    :aria-pressed="posterAccent === option.value"
+                    :aria-label="`Encre ${option.label.toLowerCase()}`"
+                    :title="option.label"
+                    @click="posterAccent = option.value"
+                  >
+                    <span class="color-dot" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="label">
+                  Aplats
+                  <span class="hint">{{ posterLevels }}</span>
+                </span>
+                <input
+                  v-model.number="posterLevels"
+                  type="range"
+                  min="3"
+                  max="7"
+                  step="1"
+                  aria-label="Nombre d'aplats de la sérigraphie"
+                />
+              </div>
+
+              <div class="field">
+                <span class="label">
+                  Densité de l'encre
+                  <span class="hint">
+                    {{ Math.round(posterDensity * 100) }} %
+                  </span>
+                </span>
+                <input
+                  v-model.number="posterDensity"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  aria-label="Densité de l'encre complémentaire"
+                />
+              </div>
+            </template>
           </div>
         </details>
 

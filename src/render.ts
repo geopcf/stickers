@@ -1,4 +1,4 @@
-import { getFilteredImage, type FilterId } from './filters'
+import { getFilteredImage, type FilterId, type PosterAccent } from './filters'
 
 export type Format = '1:1' | '4:5' | '9:16'
 /** Signature de bas de visuel : section PCF ou cartographe encarté. */
@@ -13,6 +13,13 @@ export type TextBackground =
   | 'red'
   | 'orange'
   | 'teal'
+  | 'gold'
+  | 'sky'
+  | 'forest'
+  | 'burgundy'
+  | 'rose'
+  | 'plum'
+  | 'slate'
 
 export const TEXT_BACKGROUND_OPTIONS: {
   value: TextBackground
@@ -26,6 +33,15 @@ export const TEXT_BACKGROUND_OPTIONS: {
   { value: 'red', label: 'Rouge', color: '#E30613' },
   { value: 'orange', label: 'Orange', color: '#F4971C' },
   { value: 'teal', label: 'Bleu-vert', color: '#138277' },
+  // Complémentaires, appariées deux à deux : doré/prune, ciel/bordeaux,
+  // forêt/rose, puis l'ardoise comme neutre.
+  { value: 'gold', label: 'Jaune doré', color: '#E9B949' },
+  { value: 'plum', label: 'Prune', color: '#5B3A63' },
+  { value: 'sky', label: 'Bleu ciel', color: '#8FB8D8' },
+  { value: 'burgundy', label: 'Bordeaux', color: '#7E1F2D' },
+  { value: 'forest', label: 'Vert forêt', color: '#2C5F45' },
+  { value: 'rose', label: 'Rose', color: '#E8A0AC' },
+  { value: 'slate', label: 'Gris ardoise', color: '#4A5568' },
 ]
 
 export interface TextTransform {
@@ -66,6 +82,12 @@ export interface Design {
   backgroundFilter: FilterId
   /** Intensité du filtre, de 0 (image d'origine) à 1 (filtre complet). */
   filterIntensity: number
+  /** Encre complémentaire de la sérigraphie. */
+  posterAccent: PosterAccent
+  /** Nombre d'aplats de la sérigraphie. */
+  posterLevels: number
+  /** Part d'encre complémentaire dans les ombres (0 à 1). */
+  posterDensity: number
 }
 
 export interface Box {
@@ -106,13 +128,22 @@ export const DIMENSIONS: Record<Format, { width: number; height: number }> = {
 /** Marge de sécurité pour le déplacement libre des textes. */
 export const SAFE_MARGIN = 24
 
-// Charte graphique — rouge PCF, crème, sable, bleu nuit, orange et bleu-vert.
+// Charte graphique — rouge PCF, crème, sable, bleu nuit, orange et bleu-vert,
+// étendus de teintes complémentaires (doré, bleu ciel, vert forêt, bordeaux,
+// rose, prune et ardoise) pour varier les fonds et les aplats de texte.
 const RED = '#E30613'
 const LIGHT = '#F4F1EA'
 const SAND = '#E7D3BC'
 const NIGHT = '#1F2E50'
 const ORANGE = '#F4971C'
 const TEAL = '#138277'
+const GOLD = '#E9B949'
+const SKY = '#8FB8D8'
+const FOREST = '#2C5F45'
+const BURGUNDY = '#7E1F2D'
+const ROSE = '#E8A0AC'
+const PLUM = '#5B3A63'
+const SLATE = '#4A5568'
 /** Noir légèrement translucent : les visuels respirent sous les aplats. */
 const PANEL = 'rgba(11, 11, 11, 0.9)'
 
@@ -132,6 +163,13 @@ const TEXT_BACKGROUND_MAP: Record<
   red: { fill: RED, text: LIGHT },
   orange: { fill: ORANGE, text: NIGHT },
   teal: { fill: TEAL, text: LIGHT },
+  gold: { fill: GOLD, text: NIGHT },
+  sky: { fill: SKY, text: NIGHT },
+  forest: { fill: FOREST, text: LIGHT },
+  burgundy: { fill: BURGUNDY, text: LIGHT },
+  rose: { fill: ROSE, text: '#0B0B0B' },
+  plum: { fill: PLUM, text: LIGHT },
+  slate: { fill: SLATE, text: LIGHT },
 }
 
 const EMAIL = 'section.briesenart@seineetmarne.pcf.fr'
@@ -509,7 +547,11 @@ export function renderDesign(
 
     const filterIntensity = clamp(design.filterIntensity, 0, 1)
     if (design.backgroundFilter !== 'none' && filterIntensity > 0.001) {
-      const filtered = getFilteredImage(background, design.backgroundFilter)
+      const filtered = getFilteredImage(background, design.backgroundFilter, {
+        accent: design.posterAccent,
+        levels: design.posterLevels,
+        density: design.posterDensity,
+      })
       if (filtered) {
         ctx.save()
         ctx.globalAlpha = filterIntensity
