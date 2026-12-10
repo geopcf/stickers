@@ -6,6 +6,11 @@ import {
   getBackground,
 } from './backgrounds'
 import {
+  FILTER_OPTIONS,
+  renderFilteredImage,
+  type FilterId,
+} from './filters'
+import {
   DIMENSIONS,
   SAFE_MARGIN,
   TEXT_BACKGROUND_OPTIONS,
@@ -40,6 +45,10 @@ const titleBackground = ref<TextBackground>('navy')
 const subtitleBackground = ref<TextBackground>('orange')
 const noteBackground = ref<TextBackground>('cream')
 const backgroundId = ref(DEFAULT_BACKGROUND)
+const showAiBackgrounds = ref(false)
+const backgroundFilter = ref<FilterId>('duotone-red')
+const filterIntensity = ref(0.85)
+const filterPreviews = ref<Partial<Record<FilterId, string>>>({})
 const backgroundImage = ref<HTMLImageElement | null>(null)
 const logoImage = ref<HTMLImageElement | null>(null)
 const logo2Image = ref<HTMLImageElement | null>(null)
@@ -120,6 +129,14 @@ function alignIconBars(align: TextAlign) {
 }
 
 const dimensions = computed(() => DIMENSIONS[format.value])
+const visibleBackgrounds = computed(() =>
+  BACKGROUNDS.filter(
+    (background) => showAiBackgrounds.value || !background.ai,
+  ),
+)
+const aiBackgroundsCount = computed(
+  () => BACKGROUNDS.filter((background) => background.ai).length,
+)
 const exportSize = computed(
   () => `${dimensions.value.width} × ${dimensions.value.height} px`,
 )
@@ -132,6 +149,11 @@ const plainBackground = computed(
   () =>
     backgroundId.value !== 'custom' &&
     getBackground(backgroundId.value).plain,
+)
+const filterLabel = computed(
+  () =>
+    FILTER_OPTIONS.find((option) => option.value === backgroundFilter.value)
+      ?.label ?? 'Aucun',
 )
 
 const design = computed<Design>(() => ({
@@ -158,6 +180,8 @@ const design = computed<Design>(() => ({
   titleTransform: { ...titleTransform },
   subtitleTransform: { ...subtitleTransform },
   noteTransform: { ...noteTransform },
+  backgroundFilter: backgroundFilter.value,
+  filterIntensity: filterIntensity.value,
 }))
 
 function backgroundSwatch(value: TextBackground) {
@@ -257,6 +281,35 @@ async function loadFonts() {
 
 const backgroundCache = new Map<string, HTMLImageElement>()
 let backgroundRequest = 0
+let previewRequest = 0
+const PREVIEW_SIZE = { width: 240, height: 300 }
+
+/**
+ * Aperçus des filtres à partir du fond courant. Le calcul est fait en petites
+ * dimensions et cédé au navigateur entre deux filtres pour ne pas figer l'UI.
+ */
+async function buildFilterPreviews() {
+  const image = backgroundImage.value
+  const request = ++previewRequest
+  filterPreviews.value = {}
+  if (!image) return
+
+  const previews: Partial<Record<FilterId, string>> = {}
+  for (const option of FILTER_OPTIONS) {
+    const canvas = renderFilteredImage(
+      image,
+      option.value,
+      PREVIEW_SIZE.width,
+      PREVIEW_SIZE.height,
+    )
+    if (request !== previewRequest) return
+    if (canvas) {
+      previews[option.value] = canvas.toDataURL('image/jpeg', 0.82)
+      filterPreviews.value = { ...previews }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement | null>((resolve) => {
@@ -301,6 +354,20 @@ watch(backgroundId, (id) => {
     return
   }
   void loadBackground(id)
+})
+
+watch(backgroundImage, () => {
+  void buildFilterPreviews()
+})
+
+// Si on masque les visuels IA alors qu'un d'eux est sélectionné, on revient
+// au fond par défaut pour ne pas garder une sélection invisible.
+watch(showAiBackgrounds, (visible) => {
+  if (visible) return
+  const current = backgroundId.value
+  if (current !== 'custom' && getBackground(current).ai) {
+    backgroundId.value = DEFAULT_BACKGROUND
+  }
 })
 
 async function onBackgroundFile(event: Event) {
@@ -442,6 +509,20 @@ function resetTransforms() {
     transform.scale = 1
   }
   selected.value = null
+}
+
+/**
+ * Centre les textes horizontalement : annule les décalages horizontaux et
+ * repasse l'alignement au centre, sans toucher à la position verticale ni aux
+ * tailles.
+ */
+function centerTexts() {
+  for (const transform of Object.values(transforms)) {
+    transform.x = 0
+  }
+  alignTitle.value = 'center'
+  alignSubtitle.value = 'center'
+  alignNote.value = 'center'
 }
 
 function slugify(value: string) {
@@ -727,7 +808,7 @@ async function download() {
           <div class="group-body">
             <div class="background-grid" role="group" aria-label="Choix du fond">
               <button
-                v-for="background in BACKGROUNDS"
+                v-for="background in visibleBackgrounds"
                 :key="background.id"
                 type="button"
                 class="background-option"
@@ -775,6 +856,60 @@ async function download() {
                 type="file"
                 accept="image/*"
                 @change="onBackgroundFile"
+              />
+            </div>
+            <label class="check ai-check" :class="{ active: showAiBackgrounds }">
+              <input v-model="showAiBackgrounds" type="checkbox" />
+              Inclure les images générées par IA
+              <span class="hint">({{ aiBackgroundsCount }})</span>
+            </label>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Filtres</span>
+            <span class="group-value">{{ filterLabel }}</span>
+          </summary>
+          <div class="group-body">
+            <div class="filter-grid" role="group" aria-label="Filtre du fond">
+              <button
+                v-for="option in FILTER_OPTIONS"
+                :key="option.value"
+                type="button"
+                class="filter-option"
+                :class="{ active: backgroundFilter === option.value }"
+                :aria-pressed="backgroundFilter === option.value"
+                :aria-label="`Filtre ${option.label}`"
+                :title="option.label"
+                @click="backgroundFilter = option.value"
+              >
+                <img
+                  v-if="filterPreviews[option.value]"
+                  :src="filterPreviews[option.value]"
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span v-else class="filter-preview-empty" aria-hidden="true"></span>
+                <span class="filter-name">{{ option.label }}</span>
+              </button>
+            </div>
+
+            <div v-if="backgroundFilter !== 'none'" class="field">
+              <span class="label">
+                Intensité
+                <span class="hint">
+                  {{ Math.round(filterIntensity * 100) }} %
+                </span>
+              </span>
+              <input
+                v-model.number="filterIntensity"
+                type="range"
+                min="0.05"
+                max="1"
+                step="0.01"
+                aria-label="Intensité du filtre"
               />
             </div>
           </div>
@@ -1035,13 +1170,22 @@ async function download() {
               </div>
             </div>
 
-              <button
-                type="button"
-                class="reset-link"
-                @click="resetTransforms"
-              >
-                Réinitialiser positions et tailles
-              </button>
+              <div class="reset-actions">
+                <button
+                  type="button"
+                  class="recenter-button"
+                  @click="centerTexts"
+                >
+                  Centrer horizontalement
+                </button>
+                <button
+                  type="button"
+                  class="reset-link"
+                  @click="resetTransforms"
+                >
+                  Réinitialiser positions et tailles
+                </button>
+              </div>
             </div>
           </div>
         </details>

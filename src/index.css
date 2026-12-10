@@ -376,6 +376,10 @@ input[type='text']:focus {
   outline-offset: 2px;
 }
 
+.ai-check {
+  align-self: flex-start;
+}
+
 .case-preview {
   padding: 1px 5px;
   font-size: 10px;
@@ -393,8 +397,38 @@ input[type='text']:focus {
 
 .background-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 264px;
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.background-grid::-webkit-scrollbar,
+.filter-grid::-webkit-scrollbar {
+  width: 8px;
+}
+
+.background-grid::-webkit-scrollbar-track,
+.filter-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.background-grid::-webkit-scrollbar-thumb,
+.filter-grid::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+
+.background-grid::-webkit-scrollbar-thumb:hover,
+.filter-grid::-webkit-scrollbar-thumb:hover {
+  background: #3a3a3a;
+  background-clip: content-box;
 }
 
 .background-option {
@@ -435,7 +469,7 @@ input[type='text']:focus {
 .add-background {
   display: grid;
   place-items: center;
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 400;
   line-height: 1;
   color: var(--muted);
@@ -451,6 +485,70 @@ input[type='text']:focus {
 
 .file-input {
   display: none;
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 6px;
+  max-height: 340px;
+  padding: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.filter-option {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 0;
+  font-family: inherit;
+  color: var(--muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.filter-option img,
+.filter-preview-empty {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background: linear-gradient(135deg, #1b1b1b, #131313);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.filter-option:hover img,
+.filter-option:hover .filter-preview-empty {
+  border-color: #3a3a3a;
+}
+
+.filter-option.active img,
+.filter-option.active .filter-preview-empty {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(227, 6, 19, 0.24);
+}
+
+.filter-name {
+  min-height: 24px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.filter-option.active .filter-name {
+  color: var(--ink);
 }
 
 .chips {
@@ -660,6 +758,39 @@ input[type='range'] {
 
 .reset-link:hover {
   color: var(--accent);
+}
+
+.reset-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.recenter-button {
+  padding: 8px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1.5px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.recenter-button:hover {
+  color: #fff;
+  background: rgba(227, 6, 19, 0.14);
+  border-color: var(--accent);
+}
+
+.recenter-button:active {
+  transform: translateY(1px);
 }
 
 .download {

@@ -1,3 +1,5 @@
+import { getFilteredImage, type FilterId } from './filters'
+
 export type Format = '1:1' | '4:5' | '9:16'
 /** Signature de bas de visuel : section PCF ou cartographe encarté. */
 export type Identity = 'pcf' | 'cartographe'
@@ -56,6 +58,10 @@ export interface Design {
   titleTransform: TextTransform
   subtitleTransform: TextTransform
   noteTransform: TextTransform
+  /** Filtre appliqué au visuel de fond (jamais au texte ni au logo). */
+  backgroundFilter: FilterId
+  /** Intensité du filtre, de 0 (image d'origine) à 1 (filtre complet). */
+  filterIntensity: number
 }
 
 export interface Box {
@@ -254,19 +260,30 @@ function drawSunburst(ctx: Ctx, cx: number, cy: number, radius: number) {
   ctx.restore()
 }
 
+/** Dimensions naturelles d'une image (photo ou canvas de filtre). */
+function naturalSize(image: CanvasImageSource): { width: number; height: number } {
+  if (image instanceof HTMLImageElement) {
+    return { width: image.naturalWidth, height: image.naturalHeight }
+  }
+  if (image instanceof HTMLCanvasElement) {
+    return { width: image.width, height: image.height }
+  }
+  return { width: 0, height: 0 }
+}
+
 /** Recadre le visuel en « cover » sur tout le canvas. */
 function drawCover(
   ctx: Ctx,
-  image: HTMLImageElement,
+  image: CanvasImageSource,
   width: number,
   height: number,
 ) {
-  const scale = Math.max(
-    width / image.naturalWidth,
-    height / image.naturalHeight,
-  )
-  const drawWidth = image.naturalWidth * scale
-  const drawHeight = image.naturalHeight * scale
+  const source = naturalSize(image)
+  if (source.width <= 0 || source.height <= 0) return
+
+  const scale = Math.max(width / source.width, height / source.height)
+  const drawWidth = source.width * scale
+  const drawHeight = source.height * scale
 
   ctx.drawImage(
     image,
@@ -460,9 +477,22 @@ export function renderDesign(
   ctx.save()
   ctx.clearRect(0, 0, width, height)
 
-  // Visuel de fond choisi dans le menu, ou fond de secours.
+  // Visuel de fond choisi dans le menu, ou fond de secours. Le filtre est
+  // appliqué à l'image seule, avant le voile et les textes ; l'intensité est
+  // un simple mélange avec l'image d'origine.
   if (background && background.complete && background.naturalWidth > 0) {
     drawCover(ctx, background, width, height)
+
+    const filterIntensity = clamp(design.filterIntensity, 0, 1)
+    if (design.backgroundFilter !== 'none' && filterIntensity > 0.001) {
+      const filtered = getFilteredImage(background, design.backgroundFilter)
+      if (filtered) {
+        ctx.save()
+        ctx.globalAlpha = filterIntensity
+        drawCover(ctx, filtered, width, height)
+        ctx.restore()
+      }
+    }
   } else {
     drawSunburst(ctx, width / 2, height * 0.5, Math.hypot(width, height))
   }

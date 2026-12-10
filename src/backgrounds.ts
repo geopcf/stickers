@@ -5,6 +5,8 @@ export interface BackgroundOption {
   thumb: string
   /** Fond uni généré (par opposition à un visuel photographique). */
   plain: boolean
+  /** Visuel généré par IA, masqué par défaut dans le menu. */
+  ai: boolean
 }
 
 interface BackgroundSource {
@@ -22,6 +24,70 @@ interface PlainSource {
 // Les visuels d'origine sont dans `images/background`. Les versions servies
 // par l'application sont optimisées dans `public/backgrounds`.
 const SOURCES: BackgroundSource[] = [
+  {
+    id: 'vivre',
+    label: 'Vivre',
+    file: 'vivre',
+  },
+  {
+    id: 'vivre-2',
+    label: 'Vivre II',
+    file: 'vivre2',
+  },
+  {
+    id: 'vivre-3',
+    label: 'Vivre III',
+    file: 'vivre3',
+  },
+  {
+    id: 'produire',
+    label: 'Produire',
+    file: 'produire',
+  },
+  {
+    id: 'vote',
+    label: 'Vote',
+    file: 'vote',
+  },
+  {
+    id: 'manif',
+    label: 'Manif',
+    file: 'manif',
+  },
+  {
+    id: 'megaphone',
+    label: 'Mégaphone',
+    file: 'megaphone',
+  },
+  {
+    id: 'drapeau',
+    label: 'Drapeau',
+    file: 'drapeau',
+  },
+  {
+    id: 'poing-leve',
+    label: 'Poing levé',
+    file: 'poing',
+  },
+  {
+    id: 'huile',
+    label: 'Huile',
+    file: 'huile',
+  },
+  {
+    id: 'palestine',
+    label: 'Palestine',
+    file: 'palestine',
+  },
+  {
+    id: 'oas',
+    label: "Contre l'OAS",
+    file: 'oas',
+  },
+]
+
+// Visuels générés par IA, masqués par défaut dans le menu.
+const AI_SOURCES: BackgroundSource[] = [
   {
     id: 'soleil',
     label: 'Soleil levant',
@@ -61,6 +127,71 @@ const SOURCES: BackgroundSource[] = [
     id: 'envol',
     label: 'Envol',
     file: 'b12b77e6-3685-4e41-9bfe-d0e5ed71720d',
+  },
+  {
+    id: 'poing-ouvrier',
+    label: 'Poing ouvrier',
+    file: '16d0e4a6-0058-4bbb-80a8-99c109427ce6',
+  },
+  {
+    id: 'cite-rouge',
+    label: 'Cité rouge',
+    file: '16d7ac9e-10cf-4f66-8dab-add76fe611cb',
+  },
+  {
+    id: 'drapeau-dresse',
+    label: 'Drapeau dressé',
+    file: '1aeb63e1-7f17-40ec-9800-33d3c513920b',
+  },
+  {
+    id: 'drapeau-au-vent',
+    label: 'Drapeau au vent',
+    file: '581097eb-abd2-4a14-b7db-36aba5c12c55',
+  },
+  {
+    id: 'vers-l-avenir',
+    label: "Vers l'avenir",
+    file: '9494b617-8ccd-4dd7-8f06-6bd9d03b42a5',
+  },
+  {
+    id: 'marche-ouvriere',
+    label: 'Marche ouvrière',
+    file: '9a1fe714-3573-404d-bdee-4582da303902',
+  },
+  {
+    id: 'femmes-debout',
+    label: 'Femmes debout',
+    file: 'bb3ed757-9aca-4747-815b-ea4d1d6543dc',
+  },
+  {
+    id: 'poing-etoile',
+    label: 'Poing et étoile',
+    file: 'bb600add-e732-4a1f-807c-fec134c00abf',
+  },
+  {
+    id: 'peuple-debout',
+    label: 'Peuple debout',
+    file: 'cd87877d-84f2-4496-9adf-f020dd79ecd2',
+  },
+  {
+    id: 'esperance',
+    label: 'Espérance',
+    file: 'df197c16-ecfe-403a-a28e-63d81b71ea46',
+  },
+  {
+    id: 'jeunesse-en-marche',
+    label: 'Jeunesse en marche',
+    file: 'e70cfce3-92af-4dc2-b53d-37862c3deea8',
+  },
+  {
+    id: 'soleil-des-usines',
+    label: 'Soleil des usines',
+    file: 'f794996a-fe15-4294-9e12-07acd0b7d514',
+  },
+  {
+    id: 'releve',
+    label: 'Relève',
+    file: 'fae64f09-e177-49b2-9348-3752fb35c2c3',
   },
 ]
 
@@ -185,6 +316,7 @@ function plainBackground(source: PlainSource): BackgroundOption {
     id: source.id,
     label: source.label,
     plain: true,
+    ai: false,
     get src() {
       return (src ??= textureDataUrl(
         source.color,
@@ -202,15 +334,24 @@ function plainBackground(source: PlainSource): BackgroundOption {
   }
 }
 
-export const BACKGROUNDS: BackgroundOption[] = [
-  ...SOURCES.map((source) => ({
+function photoBackground(
+  source: BackgroundSource,
+  ai: boolean,
+): BackgroundOption {
+  return {
     id: source.id,
     label: source.label,
     plain: false,
+    ai,
     src: asset(`backgrounds/${source.file}.jpg`),
     thumb: asset(`backgrounds/thumbs/${source.file}.jpg`),
-  })),
+  }
+}
+
+export const BACKGROUNDS: BackgroundOption[] = [
+  ...SOURCES.map((source) => photoBackground(source, false)),
   ...PLAIN_SOURCES.map(plainBackground),
+  ...AI_SOURCES.map((source) => photoBackground(source, true)),
 ]
 
 export const DEFAULT_BACKGROUND = BACKGROUNDS[0].id
