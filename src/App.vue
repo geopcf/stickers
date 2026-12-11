@@ -157,6 +157,33 @@ const formats: { value: Format; label: string; ratio: string }[] = [
   { value: '9:16', label: 'Story', ratio: '9:16' },
 ]
 
+type ExportFormat = 'png' | 'jpeg' | 'webp'
+
+const exportFormat = ref<ExportFormat>('png')
+/** Qualité d'encodage des formats compressés (0,4 à 0,95). */
+const exportQuality = ref(0.85)
+/** Export en haute définition : rendu doublé (2160 px de large). */
+const exportHd = ref(false)
+const exportRatio = computed(() => (exportHd.value ? 2 : 1))
+
+const exportFormats: {
+  value: ExportFormat
+  label: string
+  hint: string
+  mime: string
+}[] = [
+  { value: 'png', label: 'PNG', hint: 'sans perte', mime: 'image/png' },
+  { value: 'jpeg', label: 'JPEG', hint: 'léger', mime: 'image/jpeg' },
+  { value: 'webp', label: 'WebP', hint: 'très léger', mime: 'image/webp' },
+]
+
+const exportFormatLabel = computed(
+  () =>
+    exportFormats.find((item) => item.value === exportFormat.value)?.label ??
+    'PNG',
+)
+const exportIsLossy = computed(() => exportFormat.value !== 'png')
+
 const alignOptions: { value: TextAlign; label: string }[] = [
   { value: 'left', label: 'Gauche' },
   { value: 'center', label: 'Centre' },
@@ -189,7 +216,8 @@ const aiBackgroundsCount = computed(
   () => BACKGROUNDS.filter((background) => background.ai).length,
 )
 const exportSize = computed(
-  () => `${dimensions.value.width} × ${dimensions.value.height} px`,
+  () =>
+    `${dimensions.value.width * exportRatio.value} × ${dimensions.value.height * exportRatio.value} px`,
 )
 const backgroundLabel = computed(() =>
   backgroundId.value === 'custom'
@@ -211,7 +239,7 @@ const rousselBackground = computed(
 )
 const identityLabel = computed(() => {
   if (identity.value === 'cartographe') return 'Carto'
-  if (identity.value === 'roussel') return 'Roussel 2027'
+  if (identity.value === 'roussel') return 'Aucune'
   return 'PCF'
 })
 
@@ -466,14 +494,6 @@ async function onBackgroundFile(event: Event) {
   backgroundId.value = 'custom'
   backgroundImage.value = image
   scheduleDraw()
-}
-
-// La signature Roussel 2027 est un preset : le visuel de campagne est choisi
-// automatiquement, sans filtre.
-function selectRoussel() {
-  identity.value = 'roussel'
-  backgroundFilter.value = 'none'
-  backgroundId.value = ROUSSEL_BACKGROUND
 }
 
 onMounted(async () => {
@@ -784,23 +804,41 @@ async function download() {
       plainBackground: plainBackground.value,
       backgroundAlign: rousselBackground.value ? 'bottom' : 'center',
       backgroundFill: ROUSSEL_BACKGROUND_FILL,
+      pixelRatio: exportRatio.value,
     },
   )
 
-  exportCanvas.toBlob((blob) => {
-    if (!blob) return
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const formatLabel =
-      formats.find((item) => item.value === format.value)?.label ??
-      format.value
-    link.download = `${slugify(title.value) || 'pancarte'} (${slugify(formatLabel)}).png`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }, 'image/png')
+  const target =
+    exportFormats.find((item) => item.value === exportFormat.value) ??
+    exportFormats[0]
+  const quality = target.value === 'png' ? undefined : exportQuality.value
+
+  exportCanvas.toBlob(
+    (blob) => {
+      if (!blob) return
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      const formatLabel =
+        formats.find((item) => item.value === format.value)?.label ??
+        format.value
+      // Le navigateur peut retomber sur PNG si le format demandé n'est pas
+      // pris en charge : l'extension suit alors le type réellement produit.
+      const ext =
+        blob.type === 'image/jpeg'
+          ? 'jpg'
+          : blob.type === 'image/webp'
+            ? 'webp'
+            : 'png'
+      link.download = `${slugify(title.value) || 'pancarte'} (${slugify(formatLabel)}).${ext}`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
+    target.mime,
+    quality,
+  )
 }
 </script>
 
@@ -1057,7 +1095,6 @@ async function download() {
                 <label
                   class="radio"
                   :class="{ active: identity === 'roussel' }"
-                  @click="selectRoussel"
                 >
                   <input
                     v-model="identity"
@@ -1065,7 +1102,7 @@ async function download() {
                     name="identity"
                     value="roussel"
                   />
-                  Roussel 2027
+                  Aucune
                 </label>
               </div>
             </div>
@@ -1075,7 +1112,7 @@ async function download() {
                 identity === 'cartographe'
                   ? 'Signature intégrée · Cartographe encarté'
                   : identity === 'roussel'
-                    ? 'Visuel Roussel 2027 · sans filtre'
+                    ? 'Sans signature'
                     : 'Email intégré · section.briesenart@seineetmarne.pcf.fr'
               }}
             </p>
@@ -1644,10 +1681,66 @@ async function download() {
           </div>
         </details>
 
+        <div class="field">
+          <span class="label">Résolution</span>
+          <div class="segmented" role="group" aria-label="Résolution d'export">
+            <button
+              type="button"
+              :class="{ active: !exportHd }"
+              :aria-pressed="!exportHd"
+              @click="exportHd = false"
+            >
+              Standard
+              <small>1080</small>
+            </button>
+            <button
+              type="button"
+              :class="{ active: exportHd }"
+              :aria-pressed="exportHd"
+              @click="exportHd = true"
+            >
+              HD
+              <small>×2</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">Fichier</span>
+          <div class="segmented" role="group" aria-label="Format du fichier">
+            <button
+              v-for="item in exportFormats"
+              :key="item.value"
+              type="button"
+              :class="{ active: exportFormat === item.value }"
+              :aria-pressed="exportFormat === item.value"
+              @click="exportFormat = item.value"
+            >
+              {{ item.label }}
+              <small>{{ item.hint }}</small>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="exportIsLossy" class="field">
+          <span class="label">
+            Qualité
+            <span class="hint">{{ Math.round(exportQuality * 100) }} %</span>
+          </span>
+          <input
+            v-model.number="exportQuality"
+            type="range"
+            min="0.4"
+            max="0.95"
+            step="0.05"
+            aria-label="Qualité de compression du fichier"
+          />
+        </div>
+
         <button class="download" type="button" @click="download">
-          Télécharger le PNG
+          Télécharger le {{ exportFormatLabel }}
         </button>
-        <p class="size-note">Export {{ exportSize }}</p>
+        <p class="size-note">Export {{ exportSize }} · {{ exportFormatLabel }}</p>
       </section>
 
       <section class="stage" aria-label="Aperçu">

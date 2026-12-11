@@ -6,16 +6,22 @@
  * L'intensité est gérée par le rendu (mélange avec l'image d'origine), ce qui
  * permet de faire varier le curseur sans recalculer le filtre.
  *
- * La famille s'articule autour de la « Bichromie rouge » et de la
- * « Sérigraphie » (réglable : encre complémentaire, aplats, densité), et se
- * prolonge par des textures procédurales discrètes (papier, béton) qui
- * restent lisibles sur un fond uni.
+ * La famille s'articule autour des bichromies (rouge, puis d'autres teintes
+ * de la palette) et de la « Sérigraphie » (réglable : encre complémentaire,
+ * aplats, densité), et se prolonge par des textures procédurales discrètes
+ * (papier, béton) qui restent lisibles sur un fond uni.
  */
 
 export type FilterId =
   | 'none'
   | 'duotone-red'
   | 'duotone-red-inverted'
+  | 'duotone-blue'
+  | 'duotone-green'
+  | 'duotone-orange'
+  | 'duotone-gold'
+  | 'duotone-teal'
+  | 'duotone-plum'
   | 'poster'
   | 'halftone'
   | 'riso'
@@ -69,6 +75,12 @@ export const FILTER_OPTIONS: { value: FilterId; label: string }[] = [
   { value: 'none', label: 'Aucun' },
   { value: 'duotone-red', label: 'Bichromie rouge' },
   { value: 'duotone-red-inverted', label: 'Bichromie inversée' },
+  { value: 'duotone-blue', label: 'Bichromie bleue' },
+  { value: 'duotone-green', label: 'Bichromie verte' },
+  { value: 'duotone-orange', label: 'Bichromie orange' },
+  { value: 'duotone-gold', label: 'Bichromie dorée' },
+  { value: 'duotone-teal', label: 'Bichromie bleu-vert' },
+  { value: 'duotone-plum', label: 'Bichromie prune' },
   { value: 'poster', label: 'Sérigraphie' },
   { value: 'halftone', label: 'Trame d’imprimerie' },
   { value: 'riso', label: 'Riso' },
@@ -104,6 +116,54 @@ const RED_RAMP: [number, string][] = [
   [0, '#1A0204'],
   [0.42, '#B80510'],
   [0.78, INK],
+  [1, PAPER],
+]
+
+/** Rampe bleue : ombres nuit, outremer, lumière crème. */
+const BLUE_RAMP: [number, string][] = [
+  [0, '#020617'],
+  [0.42, '#14379E'],
+  [0.78, '#2536C9'],
+  [1, PAPER],
+]
+
+/** Rampe verte : ombres forêt, vert émeraude, lumière crème. */
+const GREEN_RAMP: [number, string][] = [
+  [0, '#02140B'],
+  [0.42, '#0E5B3A'],
+  [0.78, '#00A878'],
+  [1, PAPER],
+]
+
+/** Rampe orange : ombres chaudes, orange mandarine, lumière crème. */
+const ORANGE_RAMP: [number, string][] = [
+  [0, '#1A0A02'],
+  [0.42, '#B24A00'],
+  [0.78, '#F4971C'],
+  [1, PAPER],
+]
+
+/** Rampe dorée : ombres ocre, jaune doré, lumière crème. */
+const GOLD_RAMP: [number, string][] = [
+  [0, '#1A1202'],
+  [0.42, '#8F6A00'],
+  [0.78, '#E9B949'],
+  [1, PAPER],
+]
+
+/** Rampe bleu-vert : ombres pétrole, turquoise, lumière crème. */
+const TEAL_RAMP: [number, string][] = [
+  [0, '#02120F'],
+  [0.42, '#0A5B52'],
+  [0.78, '#138277'],
+  [1, PAPER],
+]
+
+/** Rampe prune : ombres violettes, prune, lumière crème. */
+const PLUM_RAMP: [number, string][] = [
+  [0, '#140216'],
+  [0.42, '#5B2A86'],
+  [0.78, '#7B2CBF'],
   [1, PAPER],
 ]
 
@@ -686,6 +746,24 @@ export function renderFilteredImage(
       break
     case 'duotone-red-inverted':
       applyRamp(ctx, width, height, RED_RAMP, true)
+      break
+    case 'duotone-blue':
+      applyRamp(ctx, width, height, BLUE_RAMP)
+      break
+    case 'duotone-green':
+      applyRamp(ctx, width, height, GREEN_RAMP)
+      break
+    case 'duotone-orange':
+      applyRamp(ctx, width, height, ORANGE_RAMP)
+      break
+    case 'duotone-gold':
+      applyRamp(ctx, width, height, GOLD_RAMP)
+      break
+    case 'duotone-teal':
+      applyRamp(ctx, width, height, TEAL_RAMP)
+      break
+    case 'duotone-plum':
+      applyRamp(ctx, width, height, PLUM_RAMP)
       break
     case 'poster':
       applyPoster(ctx, width, height, poster)

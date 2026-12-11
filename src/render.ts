@@ -130,6 +130,8 @@ export interface RenderOptions {
   backgroundAlign?: 'center' | 'bottom'
   /** Couleur de complément au-dessus d'un fond aligné en bas. */
   backgroundFill?: string
+  /** Facteur de résolution du rendu (1 = taille d'export standard, 2 = HD). */
+  pixelRatio?: number
 }
 
 export const DIMENSIONS: Record<Format, { width: number; height: number }> = {
@@ -592,13 +594,14 @@ export function renderDesign(
   options: RenderOptions = {},
 ): RenderResult {
   const { width, height } = DIMENSIONS[design.format]
+  const ratio = Math.max(1, options.pixelRatio ?? 1)
   const { background, logo, logo2 } = assets
   const titleTheme = TEXT_BACKGROUND_MAP[design.titleBackground]
   const subtitleTheme = TEXT_BACKGROUND_MAP[design.subtitleBackground]
   const noteTheme = TEXT_BACKGROUND_MAP[design.noteBackground]
 
-  canvas.width = width
-  canvas.height = height
+  canvas.width = Math.round(width * ratio)
+  canvas.height = Math.round(height * ratio)
 
   const ctx = canvas.getContext('2d') as Ctx | null
   if (!ctx) {
@@ -616,6 +619,9 @@ export function renderDesign(
   }
 
   ctx.save()
+  // Le rendu est dessiné en coordonnées logiques puis agrandi : en HD, textes
+  // et fond sont réellement rendus à la résolution supérieure.
+  if (ratio !== 1) ctx.scale(ratio, ratio)
   ctx.clearRect(0, 0, width, height)
 
   // Visuel de fond choisi dans le menu, ou fond de secours. Le filtre est

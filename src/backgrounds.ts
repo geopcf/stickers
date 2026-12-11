@@ -124,6 +124,11 @@ const SOURCES: BackgroundSource[] = [
     label: "Contre l'OAS",
     file: 'oas',
   },
+  {
+    id: 'empreinte-2050',
+    label: 'Empreinte 2050',
+    file: 'empreinte2050',
+  },
 ]
 
 // Visuels générés par IA, masqués par défaut dans le menu.
