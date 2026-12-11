@@ -47,7 +47,10 @@ export const TEXT_BACKGROUND_OPTIONS: {
 export interface TextTransform {
   x: number
   y: number
+  /** Échelle uniforme du bloc (poignées du cadre). */
   scale: number
+  /** Multiplicateur de la taille de police : le texte se recompose. */
+  fontScale: number
 }
 
 export interface Design {
@@ -82,6 +85,8 @@ export interface Design {
   backgroundFilter: FilterId
   /** Intensité du filtre, de 0 (image d'origine) à 1 (filtre complet). */
   filterIntensity: number
+  /** Réglage contextuel des filtres à texture (0 à 1). */
+  filterEffect: number
   /** Encre complémentaire de la sérigraphie. */
   posterAccent: PosterAccent
   /** Nombre d'aplats de la sérigraphie. */
@@ -104,6 +109,10 @@ export interface RenderResult {
   titleMaxScale: number
   subtitleMaxScale: number
   noteMaxScale: number
+  /** Taille de police réellement rendue (après échelle uniforme). */
+  titleFontSize: number
+  subtitleFontSize: number
+  noteFontSize: number
 }
 
 export interface RenderAssets {
@@ -131,6 +140,9 @@ export const DIMENSIONS: Record<Format, { width: number; height: number }> = {
 
 /** Marge de sécurité pour le déplacement libre des textes. */
 export const SAFE_MARGIN = 24
+
+/** Décalage du cadre de sélection dessiné autour d'un bloc de texte. */
+export const SELECTION_PAD = 10
 
 // Charte graphique — rouge PCF, crème, sable, bleu nuit, orange et bleu-vert,
 // étendus de teintes complémentaires (doré, bleu ciel, vert forêt, bordeaux,
@@ -197,6 +209,12 @@ const SUB_GAP = 24
 const SUB_LINE_HEIGHT = 1.35
 const SUB_PAD_X = 28
 const SUB_PAD_Y = 14
+/** Lignes de sous-titre autorisées, comme pour le titre et la note. */
+const SUBTITLE_MAX_LINES: Record<Format, number> = {
+  '1:1': 3,
+  '4:5': 4,
+  '9:16': 6,
+}
 
 const NOTE_GAP = 14
 const NOTE_PAD_X = 18
@@ -233,6 +251,18 @@ function clamp(value: number, min: number, max: number) {
 /** Apostrophe typographique pour un rendu plus soigné en capitales. */
 function smartApostrophes(text: string) {
   return text.replace(/'/g, '’')
+}
+
+/** Normalise les espaces sans écraser les retours à la ligne explicites. */
+function normalizeText(text: string) {
+  return text
+    .replace(/\r\n?/g, '\n')
+    // Les séquences tapées « \n » et « \N » forcent un saut de ligne.
+    .replace(/\\[nN]/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .trim()
 }
 
 /**
@@ -396,22 +426,34 @@ function drawScrim(
   ctx.restore()
 }
 
+/**
+ * Découpe le texte en lignes : les retours à la ligne saisis sont conservés,
+ * puis chaque paragraphe est replié sur la largeur disponible.
+ */
 function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean)
-  if (words.length === 0) return []
-
   const lines: string[] = []
-  let current = words[0]
-  for (let i = 1; i < words.length; i += 1) {
-    const candidate = `${current} ${words[i]}`
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate
-    } else {
-      lines.push(current)
-      current = words[i]
+
+  for (const paragraph of text.split('\n')) {
+    const words = paragraph.split(/\s+/).filter(Boolean)
+    if (words.length === 0) {
+      // Ligne vide volontaire (double retour à la ligne).
+      if (lines.length > 0) lines.push('')
+      continue
     }
+
+    let current = words[0]
+    for (let i = 1; i < words.length; i += 1) {
+      const candidate = `${current} ${words[i]}`
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate
+      } else {
+        lines.push(current)
+        current = words[i]
+      }
+    }
+    lines.push(current)
   }
-  lines.push(current)
+
   return lines
 }
 
@@ -453,13 +495,18 @@ function measure(ctx: Ctx, text: string, size: number, options: FitOptions) {
  * Binary search keeps the preview snappy even while typing.
  */
 function fitText(ctx: Ctx, text: string, options: FitOptions): FitResult {
-  const clean = text.replace(/\s+/g, ' ').trim()
+  const clean = normalizeText(text)
   if (!clean) return { size: options.minSize, lines: [] }
+
+  // Les retours à la ligne saisis sont toujours respectés : ils augmentent le
+  // plafond de lignes au lieu d'être écrasés par la mise en page automatique.
+  const explicitLines = clean.split('\n').length
+  const maxLines = Math.max(options.maxLines, explicitLines)
 
   const fits = (size: number) => {
     const result = measure(ctx, clean, size, options)
     return (
-      result.lines.length <= options.maxLines &&
+      result.lines.length <= maxLines &&
       result.height <= options.maxHeight &&
       result.widest <= options.maxWidth + 0.5
     )
@@ -477,7 +524,7 @@ function fitText(ctx: Ctx, text: string, options: FitOptions): FitResult {
 }
 
 function drawSelectionBox(ctx: Ctx, box: Box, label: string) {
-  const pad = 10
+  const pad = SELECTION_PAD
   const x = box.x - pad
   const y = box.y - pad
   const width = box.width + pad * 2
@@ -494,6 +541,8 @@ function drawSelectionBox(ctx: Ctx, box: Box, label: string) {
   ctx.strokeRect(x, y, width, height)
   ctx.setLineDash([])
 
+  const handle = 13
+  const half = handle / 2
   const handles: [number, number][] = [
     [x, y],
     [x + width, y],
@@ -504,8 +553,8 @@ function drawSelectionBox(ctx: Ctx, box: Box, label: string) {
   ctx.strokeStyle = '#FFFFFF'
   ctx.lineWidth = 2
   for (const [handleX, handleY] of handles) {
-    ctx.fillRect(handleX - 5, handleY - 5, 10, 10)
-    ctx.strokeRect(handleX - 5, handleY - 5, 10, 10)
+    ctx.fillRect(handleX - half, handleY - half, handle, handle)
+    ctx.strokeRect(handleX - half, handleY - half, handle, handle)
   }
 
   setFont(ctx, 18, 600, UI_FAMILY)
@@ -560,6 +609,9 @@ export function renderDesign(
       titleMaxScale: 2,
       subtitleMaxScale: 2,
       noteMaxScale: 2,
+      titleFontSize: 0,
+      subtitleFontSize: 0,
+      noteFontSize: 0,
     }
   }
 
@@ -588,11 +640,16 @@ export function renderDesign(
 
     const filterIntensity = clamp(design.filterIntensity, 0, 1)
     if (design.backgroundFilter !== 'none' && filterIntensity > 0.001) {
-      const filtered = getFilteredImage(background, design.backgroundFilter, {
-        accent: design.posterAccent,
-        levels: design.posterLevels,
-        density: design.posterDensity,
-      })
+      const filtered = getFilteredImage(
+        background,
+        design.backgroundFilter,
+        {
+          accent: design.posterAccent,
+          levels: design.posterLevels,
+          density: design.posterDensity,
+        },
+        design.filterEffect,
+      )
       if (filtered) {
         ctx.save()
         ctx.globalAlpha = filterIntensity
@@ -604,8 +661,8 @@ export function renderDesign(
     drawSunburst(ctx, width / 2, height * 0.5, Math.hypot(width, height))
   }
 
-  const hasSubtitle = design.subtitle.trim().length > 0
-  const hasNote = design.note.trim().length > 0
+  const hasSubtitle = normalizeText(design.subtitle).length > 0
+  const hasNote = normalizeText(design.note).length > 0
 
   // Sur un fond uni, l'aplat de texte suffit à la lisibilité : on évite le
   // voile sombre qui ternirait la couleur. Il reste posé si un texte est nu.
@@ -633,47 +690,49 @@ export function renderDesign(
   let subBaseTextHeight = 0
   let subBaseWidth = 0
   let subBaseHeight = 0
+  let subPadXBase = 0
+  let subPadYBase = 0
 
   if (hasSubtitle) {
-    const subtitleText = smartApostrophes(
-      textInCase(design.subtitle, design.uppercaseSubtitle),
+    const subtitleText = normalizeText(
+      smartApostrophes(textInCase(design.subtitle, design.uppercaseSubtitle)),
     )
     const subMaxWidth =
       availableWidth - (design.highlightSubtitle ? SUB_PAD_X * 2 : 20)
+    // Comme le titre, le sous-titre peut passer sur plusieurs lignes. L'angle
+    // reste appliqué au bloc entier, jamais à la première ligne seule.
     const subtitleOptions: FitOptions = {
       maxWidth: subMaxWidth,
-      maxHeight: Number.POSITIVE_INFINITY,
+      maxHeight: availableHeight * 0.6,
       minSize: 22,
       maxSize: 72,
-      maxLines: 1,
+      maxLines: SUBTITLE_MAX_LINES[design.format],
       lineHeight: SUB_LINE_HEIGHT,
       weight: 400,
       family: SUBTITLE_FAMILY,
       tracking: 0.06,
     }
 
-    // On privilégie une seule ligne : le sous-titre rétrécit avant de passer à la ligne.
-    let subtitle = fitText(ctx, subtitleText, subtitleOptions)
-    for (const maxLines of [2, 3]) {
-      const measured = measure(ctx, subtitleText, subtitle.size, subtitleOptions)
-      const fitsOnOne =
-        subtitle.lines.length <= 1 && measured.widest <= subMaxWidth + 0.5
-      if (fitsOnOne) break
-      subtitle = fitText(ctx, subtitleText, { ...subtitleOptions, maxLines })
-    }
+    const subtitle = fitText(ctx, subtitleText, subtitleOptions)
 
-    subtitleSize = subtitle.size
-    subtitleLines = subtitle.lines
+    // La taille choisie recompose le texte : une police plus petite fait tenir
+    // davantage de mots par ligne, donc réduit le nombre de lignes.
+    const fontScale = clamp(design.subtitleTransform.fontScale, 0.4, 1)
+    subtitleSize = Math.max(10, subtitle.size * fontScale)
+    subPadXBase = SUB_PAD_X * fontScale
+    subPadYBase = SUB_PAD_Y * fontScale
 
     setFont(ctx, subtitleSize, 400, SUBTITLE_FAMILY, 0.06)
+    subtitleLines = wrapText(ctx, subtitleText, subMaxWidth)
+
     subBaseTextWidth = subtitleLines.reduce(
       (max, line) => Math.max(max, ctx.measureText(line).width),
       0,
     )
     subBaseTextHeight = subtitleLines.length * subtitleSize * SUB_LINE_HEIGHT
     if (design.highlightSubtitle) {
-      subBaseWidth = subBaseTextWidth + SUB_PAD_X * 2
-      subBaseHeight = subBaseTextHeight + SUB_PAD_Y * 2
+      subBaseWidth = subBaseTextWidth + subPadXBase * 2
+      subBaseHeight = subBaseTextHeight + subPadYBase * 2
     } else {
       subBaseWidth = subBaseTextWidth
       subBaseHeight = subBaseTextHeight
@@ -696,10 +755,12 @@ export function renderDesign(
   let noteBaseWidth = 0
   let noteBaseHeight = 0
   let noteBaseTextHeight = 0
+  let notePadXBase = 0
+  let notePadYBase = 0
 
   if (hasNote) {
-    const noteText = smartApostrophes(
-      textInCase(design.note, design.uppercaseNote),
+    const noteText = normalizeText(
+      smartApostrophes(textInCase(design.note, design.uppercaseNote)),
     )
     const noteMaxWidth =
       availableWidth - (design.highlightNote ? NOTE_PAD_X * 2 : 20)
@@ -715,17 +776,20 @@ export function renderDesign(
       tracking: 0.04,
     })
 
-    noteSize = note.size
-    noteLines = note.lines
+    const fontScale = clamp(design.noteTransform.fontScale, 0.4, 1)
+    noteSize = Math.max(8, note.size * fontScale)
+    notePadXBase = NOTE_PAD_X * fontScale
+    notePadYBase = NOTE_PAD_Y * fontScale
     setFont(ctx, noteSize, 500, UI_FAMILY, 0.04)
+    noteLines = wrapText(ctx, noteText, noteMaxWidth)
     const noteTextWidth = noteLines.reduce(
       (max, line) => Math.max(max, ctx.measureText(line).width),
       0,
     )
     noteBaseTextHeight = noteLines.length * noteSize * SUB_LINE_HEIGHT
     if (design.highlightNote) {
-      noteBaseWidth = noteTextWidth + NOTE_PAD_X * 2
-      noteBaseHeight = noteBaseTextHeight + NOTE_PAD_Y * 2
+      noteBaseWidth = noteTextWidth + notePadXBase * 2
+      noteBaseHeight = noteBaseTextHeight + notePadYBase * 2
     } else {
       noteBaseWidth = noteTextWidth
       noteBaseHeight = noteBaseTextHeight
@@ -743,11 +807,12 @@ export function renderDesign(
   const titlePadY = titleBoxed ? TITLE_PAD_Y : 0
   const titleGap = titleBoxed ? TITLE_LINE_GAP : 0
   const titleInnerMaxWidth = availableWidth * 0.94 - titlePadX * 2
-
-  const title = fitText(
-    ctx,
+  const titleText = normalizeText(
     smartApostrophes(textInCase(design.title, design.uppercaseTitle)),
-    {
+  )
+
+  // Taille de police de référence : la plus grande qui tient dans la zone.
+  const titleFit = fitText(ctx, titleText, {
     maxWidth: titleInnerMaxWidth,
     maxHeight: Math.max(120, titleAreaHeight),
     minSize: 48,
@@ -760,9 +825,17 @@ export function renderDesign(
     gap: titleGap,
   })
 
-  const titleLines = title.lines
+  // Le réglage de taille multiplie la police puis recompose le texte : réduire
+  // la police permet de mettre plus de mots par ligne et donc d'en supprimer.
+  const titleFontScale = clamp(design.titleTransform.fontScale, 0.4, 1)
+  const titleBaseSize = Math.max(14, titleFit.size * titleFontScale)
+  const titlePadXScaled = titlePadX * titleFontScale
+  const titlePadYScaled = titlePadY * titleFontScale
+  const titleGapScaled = titleGap * titleFontScale
+
+  setFont(ctx, titleBaseSize, 400, TITLE_FAMILY)
+  const titleLines = wrapText(ctx, titleText, titleInnerMaxWidth)
   const hasTitle = titleLines.length > 0
-  const titleBaseSize = title.size
 
   // Même police et même taille pour toutes les lignes.
   const titleBaseLineWidths = titleLines.map((line) => {
@@ -770,14 +843,14 @@ export function renderDesign(
     return ctx.measureText(line).width
   })
   const titleBaseLineBoxHeight =
-    titleBaseSize * TITLE_LINE_HEIGHT + titlePadY * 2
+    titleBaseSize * TITLE_LINE_HEIGHT + titlePadYScaled * 2
   const titleRotationAngles = titleLines.map((_, index) =>
     titleBoxed && index === 0
       ? (design.titleAngle * Math.PI) / 180
       : 0,
   )
   const titleBaseLineAabbs = titleLines.map((_, index) => {
-    const width = (titleBaseLineWidths[index] ?? 0) + titlePadX * 2
+    const width = (titleBaseLineWidths[index] ?? 0) + titlePadXScaled * 2
     const height = titleBaseLineBoxHeight
     const angle = titleRotationAngles[index] ?? 0
     const cos = Math.abs(Math.cos(angle))
@@ -790,7 +863,7 @@ export function renderDesign(
   const titleBaseGroupWidth = hasTitle
     ? Math.max(...titleBaseLineAabbs.map((aabb) => aabb.width))
     : 0
-  const titleBaseLineStep = titleBaseLineBoxHeight + titleGap
+  const titleBaseLineStep = titleBaseLineBoxHeight + titleGapScaled
   const titleBaseGroupTop = hasTitle
     ? Math.min(
         ...titleBaseLineAabbs.map(
@@ -871,7 +944,7 @@ export function renderDesign(
   const titleGroupTop = titleCenterY - titleGroupHeight / 2
   const titleTextSize = titleBaseSize * titleScale
   const titleLineBoxWidths = titleBaseLineWidths.map(
-    (lineWidth) => (lineWidth + titlePadX * 2) * titleScale,
+    (lineWidth) => (lineWidth + titlePadXScaled * 2) * titleScale,
   )
   const titleGroupWidth = titleBaseGroupWidth * titleScale
   const titleGroupLeft = alignedLeft(
@@ -953,6 +1026,7 @@ export function renderDesign(
   // Sous-titre : aplat optionnel, ou texte seul avec une ombre douce.
   // Le bloc entier (aplat + texte) peut être incliné autour de son centre.
   let subtitleBox: Box | null = null
+  let subtitleFontSize = 0
 
   ctx.save()
   if (hasSubtitle) {
@@ -961,12 +1035,13 @@ export function renderDesign(
       0.4,
       subtitleMaxScale,
     )
+    subtitleFontSize = subtitleSize * subScale
     const subWidth = subBaseWidth * subScale
     const subHeight = subBaseHeight * subScale
     const subCenterY = subtitleBaseCenterY + design.subtitleTransform.y
     const subTextHeight = subBaseTextHeight * subScale
     const subLineHeight = subtitleSize * SUB_LINE_HEIGHT * subScale
-    const subPadX = design.highlightSubtitle ? SUB_PAD_X : 0
+    const subPadX = design.highlightSubtitle ? subPadXBase * subScale : 0
     const subAngle = (design.subtitleAngle * Math.PI) / 180
     const subBoxWidth =
       subWidth * Math.abs(Math.cos(subAngle)) +
@@ -1035,9 +1110,11 @@ export function renderDesign(
 
   // Note : petit texte sous le sous-titre, avec les mêmes réglages que lui.
   let noteBox: Box | null = null
+  let noteFontSize = 0
   if (hasNote) {
     ctx.save()
     const noteScale = clamp(design.noteTransform.scale, 0.4, noteMaxScale)
+    noteFontSize = noteSize * noteScale
     const noteWidth = noteBaseWidth * noteScale
     const noteHeight = noteBaseHeight * noteScale
     const noteCenterY = noteBaseCenterY + design.noteTransform.y
@@ -1051,7 +1128,7 @@ export function renderDesign(
     const noteTop = noteCenterY - noteHeight / 2
     const noteTextHeight = noteBaseTextHeight * noteScale
     const noteLineHeight = noteSize * SUB_LINE_HEIGHT * noteScale
-    const notePadX = design.highlightNote ? NOTE_PAD_X : 0
+    const notePadX = design.highlightNote ? notePadXBase * noteScale : 0
     const noteTextX =
       design.alignNote === 'left'
         ? noteLeft + notePadX
@@ -1176,5 +1253,8 @@ export function renderDesign(
     titleMaxScale,
     subtitleMaxScale,
     noteMaxScale,
+    titleFontSize: hasTitle ? titleTextSize : 0,
+    subtitleFontSize,
+    noteFontSize,
   }
 }

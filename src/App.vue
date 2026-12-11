@@ -8,6 +8,8 @@ import {
   getBackground,
 } from './backgrounds'
 import {
+  DEFAULT_FILTER_EFFECT,
+  FILTER_EFFECTS,
   FILTER_OPTIONS,
   POSTER_ACCENTS,
   renderFilteredImage,
@@ -19,6 +21,7 @@ import {
   DEFAULT_TITLE_ANGLE,
   DIMENSIONS,
   SAFE_MARGIN,
+  SELECTION_PAD,
   TEXT_BACKGROUND_OPTIONS,
   renderDesign,
   type Box,
@@ -54,8 +57,9 @@ const subtitleBackground = ref<TextBackground>('orange')
 const noteBackground = ref<TextBackground>('cream')
 const backgroundId = ref(DEFAULT_BACKGROUND)
 const showAiBackgrounds = ref(false)
-const backgroundFilter = ref<FilterId>('duotone-red')
+const backgroundFilter = ref<FilterId>('none')
 const filterIntensity = ref(0.85)
+const filterEffect = ref(DEFAULT_FILTER_EFFECT)
 const posterAccent = ref<PosterAccent>('red')
 const posterLevels = ref(5)
 const posterDensity = ref(0.6)
@@ -73,9 +77,9 @@ interface CustomBackground {
 const customBackground = ref<CustomBackground | null>(null)
 const backgroundFileInput = ref<HTMLInputElement | null>(null)
 
-const titleTransform = reactive({ x: 0, y: 0, scale: 1 })
-const subtitleTransform = reactive({ x: 0, y: 0, scale: 1 })
-const noteTransform = reactive({ x: 0, y: 0, scale: 1 })
+const titleTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
+const subtitleTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
+const noteTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
 
 type TextKey = 'title' | 'subtitle' | 'note'
 
@@ -93,6 +97,9 @@ const layout = ref<RenderResult>({
   titleMaxScale: 2,
   subtitleMaxScale: 2,
   noteMaxScale: 2,
+  titleFontSize: 0,
+  subtitleFontSize: 0,
+  noteFontSize: 0,
 })
 const selected = ref<TextKey | null>(null)
 
@@ -119,17 +126,30 @@ function unlock() {
 interface DragState {
   pointerId: number
   key: TextKey
+  mode: 'move' | 'resize'
   startX: number
   startY: number
   originX: number
   originY: number
+  originScale: number
   boxCenterX: number
   boxCenterY: number
   boxWidth: number
   boxHeight: number
+  align: TextAlign
+  /** Signe du coin saisi : -1 à gauche/en haut, 1 à droite/en bas. */
+  sx: number
+  sy: number
+  /** Projection du pointeur sur la diagonale au début du redimensionnement. */
+  startProjection: number
 }
 
+/** Rayon de détection des poignées, en pixels du canvas. */
+const HANDLE_HIT_RADIUS = 28
+
 const dragging = ref<DragState | null>(null)
+/** Vrai quand le pointeur survole une poignée du cadre sélectionné. */
+const hoveringHandle = ref(false)
 
 const formats: { value: Format; label: string; ratio: string }[] = [
   { value: '1:1', label: 'Carré', ratio: '1:1' },
@@ -223,10 +243,15 @@ const design = computed<Design>(() => ({
   noteTransform: { ...noteTransform },
   backgroundFilter: backgroundFilter.value,
   filterIntensity: filterIntensity.value,
+  filterEffect: filterEffect.value,
   posterAccent: posterAccent.value,
   posterLevels: posterLevels.value,
   posterDensity: posterDensity.value,
 }))
+
+const filterEffectLabel = computed(
+  () => FILTER_EFFECTS[backgroundFilter.value]?.label ?? null,
+)
 
 function backgroundSwatch(value: TextBackground) {
   return (
@@ -348,6 +373,7 @@ async function buildFilterPreviews() {
       PREVIEW_SIZE.width,
       PREVIEW_SIZE.height,
       { accent: posterAccent.value, levels: posterLevels.value, density: posterDensity.value },
+      filterEffect.value,
     )
     if (request !== previewRequest) return
     if (canvas) {
@@ -407,8 +433,8 @@ watch(backgroundImage, () => {
   void buildFilterPreviews()
 })
 
-// Les réglages de la sérigraphie changent ses aperçus.
-watch([posterAccent, posterLevels, posterDensity], () => {
+// Les réglages de la sérigraphie et des textures changent leurs aperçus.
+watch([posterAccent, posterLevels, posterDensity, filterEffect], () => {
   void buildFilterPreviews()
 })
 
@@ -492,6 +518,51 @@ function isInside(
   )
 }
 
+function alignOf(key: TextKey): TextAlign {
+  if (key === 'title') return alignTitle.value
+  if (key === 'subtitle') return alignSubtitle.value
+  return alignNote.value
+}
+
+function maxScaleOf(key: TextKey) {
+  if (key === 'title') return layout.value.titleMaxScale
+  if (key === 'subtitle') return layout.value.subtitleMaxScale
+  return layout.value.noteMaxScale
+}
+
+/** Coordonnées du coin du cadre de sélection pour un signe donné. */
+function handlePoint(box: Box, sx: number, sy: number) {
+  return {
+    x: box.x + (sx < 0 ? -SELECTION_PAD : box.width + SELECTION_PAD),
+    y: box.y + (sy < 0 ? -SELECTION_PAD : box.height + SELECTION_PAD),
+  }
+}
+
+function boxFor(key: TextKey): Box | null {
+  if (key === 'title') return layout.value.titleBox
+  if (key === 'subtitle') return layout.value.subtitleBox
+  return layout.value.noteBox
+}
+
+/** Poignée du bloc sélectionné sous le pointeur, s'il y en a une. */
+function handleAt(point: { x: number; y: number }) {
+  const key = selected.value
+  if (!key) return null
+
+  const box = boxFor(key)
+  if (!box) return null
+
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const handle = handlePoint(box, sx, sy)
+      const distance = Math.hypot(point.x - handle.x, point.y - handle.y)
+      if (distance <= HANDLE_HIT_RADIUS) return { key, box, sx, sy }
+    }
+  }
+
+  return null
+}
+
 function onPointerDown(event: PointerEvent) {
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
@@ -504,6 +575,46 @@ function onPointerDown(event: PointerEvent) {
     subtitle: layout.value.subtitleBox,
     note: layout.value.noteBox,
   }
+
+  // Un clic sur une poignée du cadre sélectionné redimensionne le bloc.
+  const handleHit = handleAt(point)
+  if (handleHit) {
+    const { key, box: selectedBox, sx, sy } = handleHit
+    const transform = transforms[key]
+    const boxCenterX = selectedBox.x + selectedBox.width / 2
+    const boxCenterY = selectedBox.y + selectedBox.height / 2
+    const oppositeX = boxCenterX - (sx * selectedBox.width) / 2
+    const oppositeY = boxCenterY - (sy * selectedBox.height) / 2
+    const vectorX = sx * selectedBox.width
+    const vectorY = sy * selectedBox.height
+    const startProjection =
+      ((point.x - oppositeX) * vectorX +
+        (point.y - oppositeY) * vectorY) /
+      (vectorX * vectorX + vectorY * vectorY || 1)
+
+    dragging.value = {
+      pointerId: event.pointerId,
+      key,
+      mode: 'resize',
+      startX: point.x,
+      startY: point.y,
+      originX: transform.x,
+      originY: transform.y,
+      originScale: transform.scale,
+      boxCenterX,
+      boxCenterY,
+      boxWidth: selectedBox.width,
+      boxHeight: selectedBox.height,
+      align: alignOf(key),
+      sx,
+      sy,
+      startProjection,
+    }
+    canvas.setPointerCapture(event.pointerId)
+    event.preventDefault()
+    return
+  }
+
   let hit: TextKey | null = null
 
   // La note est dessinée au-dessus du sous-titre : on la teste en premier.
@@ -516,6 +627,7 @@ function onPointerDown(event: PointerEvent) {
   }
 
   selected.value = hit
+  hoveringHandle.value = false
   if (!hit) return
 
   const box = boxes[hit]
@@ -525,29 +637,74 @@ function onPointerDown(event: PointerEvent) {
   dragging.value = {
     pointerId: event.pointerId,
     key: hit,
+    mode: 'move',
     startX: point.x,
     startY: point.y,
     originX: transform.x,
     originY: transform.y,
+    originScale: transform.scale,
     boxCenterX: box.x + box.width / 2,
     boxCenterY: box.y + box.height / 2,
     boxWidth: box.width,
     boxHeight: box.height,
+    align: alignOf(hit),
+    sx: 0,
+    sy: 0,
+    startProjection: 0,
   }
   canvas.setPointerCapture(event.pointerId)
   event.preventDefault()
 }
 
 function onPointerMove(event: PointerEvent) {
-  const state = dragging.value
   const canvas = canvasRef.value
-  if (!state || !canvas || event.pointerId !== state.pointerId) return
-
   const point = pointFromEvent(event)
-  if (!point) return
+  if (!canvas || !point) return
+
+  const state = dragging.value
+  if (!state) {
+    hoveringHandle.value = handleAt(point) !== null
+    return
+  }
+  if (event.pointerId !== state.pointerId) return
+
+  const transform = transforms[state.key]
+
+  if (state.mode === 'resize') {
+    const oppositeX = state.boxCenterX - (state.sx * state.boxWidth) / 2
+    const oppositeY = state.boxCenterY - (state.sy * state.boxHeight) / 2
+    const vectorX = state.sx * state.boxWidth
+    const vectorY = state.sy * state.boxHeight
+    const projection =
+      ((point.x - oppositeX) * vectorX +
+        (point.y - oppositeY) * vectorY) /
+      (vectorX * vectorX + vectorY * vectorY || 1)
+    if (Math.abs(state.startProjection) < 0.0001) return
+
+    const ratio = projection / state.startProjection
+    const minScale = 0.4
+    const maxScale = Math.max(minScale, maxScaleOf(state.key))
+    const nextScale = clamp(state.originScale * ratio, minScale, maxScale)
+    const applied = nextScale / state.originScale
+    const deltaX = (state.sx * state.boxWidth * (applied - 1)) / 2
+    const deltaY = (state.sy * state.boxHeight * (applied - 1)) / 2
+
+    transform.scale = nextScale
+    if (state.align === 'left') {
+      transform.x =
+        state.originX + (state.boxWidth * (1 - applied)) / 2 + deltaX
+    } else if (state.align === 'right') {
+      transform.x =
+        state.originX + (state.boxWidth * (applied - 1)) / 2 + deltaX
+    } else {
+      transform.x = state.originX + deltaX
+    }
+    transform.y = state.originY + deltaY
+    event.preventDefault()
+    return
+  }
 
   const margin = 8
-  const transform = transforms[state.key]
   const minX = margin + state.boxWidth / 2
   const maxX = canvas.width - margin - state.boxWidth / 2
   const minY = margin + state.boxHeight / 2
@@ -567,6 +724,10 @@ function onPointerUp(event: PointerEvent) {
   if (dragging.value?.pointerId !== event.pointerId) return
   canvasRef.value?.releasePointerCapture(event.pointerId)
   dragging.value = null
+
+  // Met à jour le curseur selon la position finale, sans attendre un mouvement.
+  const point = pointFromEvent(event)
+  hoveringHandle.value = point ? handleAt(point) !== null : false
 }
 
 function resetTransforms() {
@@ -574,8 +735,10 @@ function resetTransforms() {
     transform.x = 0
     transform.y = 0
     transform.scale = 1
+    transform.fontScale = 1
   }
   selected.value = null
+  hoveringHandle.value = false
 }
 
 /**
@@ -684,6 +847,10 @@ async function download() {
             <span class="group-value">titre · sous-titre · note</span>
           </summary>
           <div class="group-body">
+            <p class="field-hint">
+              Astuce : tapez <strong>\n</strong> ou <strong>\N</strong> dans un
+              texte pour forcer un saut de ligne.
+            </p>
             <div class="field">
               <label for="title">Titre</label>
               <input
@@ -698,30 +865,30 @@ async function download() {
 
             <div class="field">
               <label for="subtitle">
-                Sous-titre <span class="hint">facultatif</span>
+                Sous-titre
+                <span class="hint">facultatif · Entrée pour aller à la ligne</span>
               </label>
-              <input
+              <textarea
                 id="subtitle"
                 v-model="subtitle"
-                type="text"
+                rows="2"
                 maxlength="90"
                 placeholder="Ex. et d'installation"
-                autocomplete="off"
-              />
+              ></textarea>
             </div>
 
             <div class="field">
               <label for="note">
-                Note <span class="hint">facultatif</span>
+                Note
+                <span class="hint">facultatif · Entrée pour aller à la ligne</span>
               </label>
-              <input
+              <textarea
                 id="note"
                 v-model="note"
-                type="text"
+                rows="2"
                 maxlength="120"
                 placeholder="Ex. Samedi 14h · place de la mairie"
-                autocomplete="off"
-              />
+              ></textarea>
             </div>
 
           </div>
@@ -1028,6 +1195,23 @@ async function download() {
               />
             </div>
 
+            <div v-if="filterEffectLabel" class="field">
+              <span class="label">
+                {{ filterEffectLabel }}
+                <span class="hint">
+                  {{ Math.round(filterEffect * 100) }} %
+                </span>
+              </span>
+              <input
+                v-model.number="filterEffect"
+                type="range"
+                min="0"
+                max="1"
+                step="0.02"
+                :aria-label="filterEffectLabel"
+              />
+            </div>
+
             <template v-if="backgroundFilter === 'poster'">
               <div class="field">
                 <span class="label">Encre complémentaire</span>
@@ -1177,11 +1361,13 @@ async function download() {
         <details class="group" open>
           <summary>
             <span>Position &amp; taille</span>
-            <span class="group-value">glisser-déposer</span>
+            <span class="group-value">glisser · redimensionner</span>
           </summary>
           <div class="group-body">
             <p class="field-hint">
-              Cliquez-glissez un texte dans l'aperçu pour le déplacer.
+              Cliquez-glissez un texte pour le déplacer. La taille de police
+              recompose le texte, le zoom agrandit ou réduit le bloc entier
+              (comme les poignées du cadre).
             </p>
             <div class="text-controls">
             <div
@@ -1190,7 +1376,26 @@ async function download() {
               @pointerdown="selected = 'title'"
             >
               <div class="text-control-head">
-                <span>Titre</span>
+                <span>Titre <span class="hint">police</span></span>
+                <span class="scale-value">
+                  {{ Math.round(titleTransform.fontScale * 100) }} %
+                  <template v-if="layout.titleFontSize">
+                    · {{ Math.round(layout.titleFontSize) }} px
+                  </template>
+                </span>
+              </div>
+              <input
+                v-model.number="titleTransform.fontScale"
+                type="range"
+                min="0.4"
+                max="1"
+                step="0.01"
+                aria-label="Taille de la police du titre"
+              />
+              <div class="text-control-head zoom-head">
+                <span>
+                  Zoom <span class="hint">poignées</span>
+                </span>
                 <span class="scale-value">
                   {{ Math.round(titleTransform.scale * 100) }} %
                 </span>
@@ -1198,10 +1403,10 @@ async function download() {
               <input
                 v-model.number="titleTransform.scale"
                 type="range"
-                min="0.5"
-                :max="Math.max(0.5, layout.titleMaxScale)"
+                min="0.4"
+                :max="Math.max(0.4, layout.titleMaxScale)"
                 step="0.01"
-                aria-label="Taille du titre"
+                aria-label="Zoom du titre"
               />
               <div class="text-control-head angle-head">
                 <span>
@@ -1265,7 +1470,26 @@ async function download() {
               @pointerdown="selected = 'subtitle'"
             >
               <div class="text-control-head">
-                <span>Sous-titre</span>
+                <span>Sous-titre <span class="hint">police</span></span>
+                <span class="scale-value">
+                  {{ Math.round(subtitleTransform.fontScale * 100) }} %
+                  <template v-if="layout.subtitleFontSize">
+                    · {{ Math.round(layout.subtitleFontSize) }} px
+                  </template>
+                </span>
+              </div>
+              <input
+                v-model.number="subtitleTransform.fontScale"
+                type="range"
+                min="0.4"
+                max="1"
+                step="0.01"
+                aria-label="Taille de la police du sous-titre"
+              />
+              <div class="text-control-head zoom-head">
+                <span>
+                  Zoom <span class="hint">poignées</span>
+                </span>
                 <span class="scale-value">
                   {{ Math.round(subtitleTransform.scale * 100) }} %
                 </span>
@@ -1273,13 +1497,15 @@ async function download() {
               <input
                 v-model.number="subtitleTransform.scale"
                 type="range"
-                min="0.5"
-                :max="Math.max(0.5, layout.subtitleMaxScale)"
+                min="0.4"
+                :max="Math.max(0.4, layout.subtitleMaxScale)"
                 step="0.01"
-                aria-label="Taille du sous-titre"
+                aria-label="Zoom du sous-titre"
               />
               <div class="text-control-head angle-head">
-                <span>Angle</span>
+                <span>
+                  Angle <span class="hint">bloc entier</span>
+                </span>
                 <span class="scale-value">
                   {{ subtitleAngle.toFixed(1).replace('.', ',') }}°
                 </span>
@@ -1332,7 +1558,26 @@ async function download() {
               @pointerdown="selected = 'note'"
             >
               <div class="text-control-head">
-                <span>Note</span>
+                <span>Note <span class="hint">police</span></span>
+                <span class="scale-value">
+                  {{ Math.round(noteTransform.fontScale * 100) }} %
+                  <template v-if="layout.noteFontSize">
+                    · {{ Math.round(layout.noteFontSize) }} px
+                  </template>
+                </span>
+              </div>
+              <input
+                v-model.number="noteTransform.fontScale"
+                type="range"
+                min="0.4"
+                max="1"
+                step="0.01"
+                aria-label="Taille de la police de la note"
+              />
+              <div class="text-control-head zoom-head">
+                <span>
+                  Zoom <span class="hint">poignées</span>
+                </span>
                 <span class="scale-value">
                   {{ Math.round(noteTransform.scale * 100) }} %
                 </span>
@@ -1340,10 +1585,10 @@ async function download() {
               <input
                 v-model.number="noteTransform.scale"
                 type="range"
-                min="0.5"
-                :max="Math.max(0.5, layout.noteMaxScale)"
+                min="0.4"
+                :max="Math.max(0.4, layout.noteMaxScale)"
                 step="0.01"
-                aria-label="Taille de la note"
+                aria-label="Zoom de la note"
               />
               <div
                 class="align-options"
@@ -1409,12 +1654,16 @@ async function download() {
         <canvas
           ref="canvasRef"
           class="canvas"
-          :class="{ grabbing: dragging !== null }"
+          :class="{
+            grabbing: dragging !== null && dragging.mode !== 'resize',
+            'handle-hover': hoveringHandle || dragging?.mode === 'resize',
+          }"
           aria-label="Aperçu du sticker"
           @pointerdown="onPointerDown"
           @pointermove="onPointerMove"
           @pointerup="onPointerUp"
           @pointercancel="onPointerUp"
+          @pointerleave="hoveringHandle = false"
         >
           Votre navigateur ne prend pas en charge le rendu Canvas.
         </canvas>

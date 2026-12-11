@@ -188,7 +188,8 @@ body {
   padding: 2px 14px 14px;
 }
 
-input[type='text'] {
+input[type='text'],
+textarea {
   width: 100%;
   padding: 12px 14px;
   font-family: inherit;
@@ -203,15 +204,24 @@ input[type='text'] {
     background 0.15s ease;
 }
 
-input[type='text']::placeholder {
+textarea {
+  min-height: 76px;
+  line-height: 1.35;
+  resize: vertical;
+}
+
+input[type='text']::placeholder,
+textarea::placeholder {
   color: #5d5851;
 }
 
-input[type='text']:hover {
+input[type='text']:hover,
+textarea:hover {
   border-color: #383838;
 }
 
-input[type='text']:focus {
+input[type='text']:focus,
+textarea:focus {
   outline: none;
   background: #101010;
   border-color: var(--accent);
@@ -693,8 +703,12 @@ input[type='text']:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.zoom-head {
+  margin-top: 12px;
+}
+
 .angle-head {
-  margin-top: 2px;
+  margin-top: 12px;
   margin-bottom: 4px;
   font-size: 12px;
   font-weight: 500;
@@ -931,12 +945,17 @@ input[type='range'] {
   user-select: none;
 }
 
+.canvas.handle-hover {
+  cursor: pointer;
+}
+
 .canvas.grabbing {
   cursor: grabbing;
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

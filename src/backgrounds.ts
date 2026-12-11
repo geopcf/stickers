@@ -253,6 +253,30 @@ const PLAIN_SOURCES: PlainSource[] = [
   { id: 'uni-vert-foret', label: 'Vert forêt grainé', color: '#2C5F45' },
   { id: 'uni-rose', label: 'Rose grainé', color: '#E8A0AC' },
   { id: 'uni-gris-ardoise', label: 'Gris ardoise grainé', color: '#4A5568' },
+  // Teintes supplémentaires pour varier les aplats et les fonds.
+  { id: 'uni-indigo', label: 'Indigo grainé', color: '#3F51B5' },
+  { id: 'uni-violet', label: 'Violet grainé', color: '#6A3FA0' },
+  { id: 'uni-magenta', label: 'Magenta grainé', color: '#C2185B' },
+  { id: 'uni-corail', label: 'Corail grainé', color: '#F26B5E' },
+  { id: 'uni-turquoise', label: 'Turquoise grainée', color: '#19A7A7' },
+  { id: 'uni-menthe', label: 'Menthe grainée', color: '#9FD8C0' },
+  { id: 'uni-lavande', label: 'Lavande grainée', color: '#B9A7D6' },
+  { id: 'uni-ocre', label: 'Ocre grainée', color: '#B8860B' },
+  { id: 'uni-brun-terre', label: 'Brun terre grainé', color: '#6B4A2F' },
+  { id: 'uni-bleu-petrole', label: 'Bleu pétrole grainé', color: '#1F4E5F' },
+  // Teintes franches pour des fonds plus punchy.
+  { id: 'uni-jaune-citron', label: 'Jaune citron grainé', color: '#FFE600' },
+  { id: 'uni-vert-lime', label: 'Vert lime grainé', color: '#A8E000' },
+  { id: 'uni-vert-pomme', label: 'Vert pomme grainé', color: '#5BC236' },
+  { id: 'uni-vert-emeraude', label: 'Vert émeraude grainé', color: '#00A878' },
+  { id: 'uni-cyan', label: 'Cyan grainé', color: '#00B8F0' },
+  { id: 'uni-bleu-electrique', label: 'Bleu électrique grainé', color: '#0057FF' },
+  { id: 'uni-outremer', label: 'Outremer grainé', color: '#2536C9' },
+  { id: 'uni-violet-vif', label: 'Violet vif grainé', color: '#7B2CBF' },
+  { id: 'uni-fuchsia', label: 'Fuchsia grainé', color: '#E6007E' },
+  { id: 'uni-rose-vif', label: 'Rose vif grainé', color: '#FF4F9A' },
+  { id: 'uni-vermillon', label: 'Vermillon grainé', color: '#FF3B1F' },
+  { id: 'uni-mandarine', label: 'Mandarine grainée', color: '#FF7A00' },
 ]
 
 function asset(path: string) {

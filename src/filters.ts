@@ -17,6 +17,10 @@ export type FilterId =
   | 'duotone-red'
   | 'duotone-red-inverted'
   | 'poster'
+  | 'halftone'
+  | 'riso'
+  | 'engraving'
+  | 'kraft'
   | 'paper'
   | 'concrete'
 
@@ -66,14 +70,34 @@ export const FILTER_OPTIONS: { value: FilterId; label: string }[] = [
   { value: 'duotone-red', label: 'Bichromie rouge' },
   { value: 'duotone-red-inverted', label: 'Bichromie inversée' },
   { value: 'poster', label: 'Sérigraphie' },
+  { value: 'halftone', label: 'Trame d’imprimerie' },
+  { value: 'riso', label: 'Riso' },
+  { value: 'engraving', label: 'Gravure' },
+  { value: 'kraft', label: 'Papier vieilli' },
   { value: 'paper', label: 'Papier' },
   { value: 'concrete', label: 'Béton' },
 ]
+
+/** Réglage contextuel des filtres à texture (0 à 1). */
+export const DEFAULT_FILTER_EFFECT = 0.5
+
+export const FILTER_EFFECTS: Partial<
+  Record<FilterId, { label: string }>
+> = {
+  halftone: { label: 'Finesse de trame' },
+  riso: { label: 'Décalage des encres' },
+  engraving: { label: 'Finesse des hachures' },
+  kraft: { label: 'Vieillissement' },
+}
 
 /** Papier crème et encre rouge de la charte. */
 const PAPER = '#F4F1EA'
 const INK = '#E30613'
 const SHADOW = '#0B0B0B'
+/** Seconde encre du rendu Riso. */
+const RISO_TEAL = '#138277'
+/** Teinte papier kraft pour le filtre vieilli. */
+const KRAFT = '#C9A97A'
 
 /** Rampe signature : ombres brûlées, rouge PCF, lumière crème. */
 const RED_RAMP: [number, string][] = [
@@ -160,6 +184,10 @@ function pixelLuminance(data: Uint8ClampedArray, index: number) {
       0.0722 * data[index + 2]) /
     255
   )
+}
+
+function clamp01(value: number) {
+  return Math.max(0, Math.min(1, value))
 }
 
 /** Rampe précalculée (256 entrées) pour éviter un mélange par pixel. */
@@ -404,6 +432,230 @@ function applyConcrete(
 }
 
 /**
+ * Trame d'imprimerie : un semis de points réguliers dont la taille suit les
+ * ombres du visuel. `effect` règle la finesse de la trame.
+ */
+function applyHalftone(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: number,
+) {
+  const image = ctx.getImageData(0, 0, width, height)
+  const data = image.data
+  const scale = Math.min(width, height) / 300
+  const finesse = clamp01(effect)
+  // Courbe non linéaire : les derniers pourcents resserrent nettement la
+  // trame, pour obtenir des points vraiment fins à 100 %.
+  const cell =
+    Math.max(2, (1.4 + (1 - finesse) ** 1.6 * 13) * scale)
+  const angle = Math.PI / 6
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const ink = mixColor(parseColor(SHADOW), parseColor(INK), 0.45)
+  const softness = Math.max(0.75, cell * 0.14)
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const luminance = pixelLuminance(data, index)
+      const u = (x * cos + y * sin) / cell
+      const v = (-x * sin + y * cos) / cell
+      const du = (u - Math.floor(u) - 0.5) * cell
+      const dv = (v - Math.floor(v) - 0.5) * cell
+      const distance = Math.sqrt(du * du + dv * dv)
+      const radius = cell * (0.08 + (1 - luminance) * 0.42)
+      const coverage = Math.max(
+        0,
+        Math.min(1, (radius - distance) / softness + 0.5),
+      )
+      const strength = coverage * 0.9
+
+      data[index] += (ink[0] - data[index]) * strength
+      data[index + 1] += (ink[1] - data[index + 1]) * strength
+      data[index + 2] += (ink[2] - data[index + 2]) * strength
+    }
+  }
+
+  ctx.putImageData(image, 0, 0)
+}
+
+/**
+ * Riso : deux encres décalées, rouge dans les ombres et bleu-vert dans les
+ * lumières, avec un léger grain d'impression. `effect` règle le décalage.
+ */
+function applyRiso(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: number,
+) {
+  const image = ctx.getImageData(0, 0, width, height)
+  const data = image.data
+  const original = new Uint8ClampedArray(data)
+  const scale = Math.min(width, height) / 300
+  const shift = Math.round(clamp01(effect) * 7 * scale)
+  const dx = shift
+  const dy = Math.round(shift * 0.45)
+  const paper = parseColor(PAPER)
+  const red = parseColor(INK)
+  const teal = parseColor(RISO_TEAL)
+  const maxX = width - 1
+  const maxY = height - 1
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const redX = Math.max(0, Math.min(maxX, x + dx))
+      const redY = Math.max(0, Math.min(maxY, y + dy))
+      const tealX = Math.max(0, Math.min(maxX, x - dx))
+      const tealY = Math.max(0, Math.min(maxY, y - dy))
+      const redLuminance = pixelLuminance(
+        original,
+        (redY * width + redX) * 4,
+      )
+      const tealLuminance = pixelLuminance(
+        original,
+        (tealY * width + tealX) * 4,
+      )
+      const redDensity = (1 - redLuminance) ** 1.1 * 0.95
+      const tealDensity = tealLuminance ** 1.5 * 0.85
+      const grain = (hashNoise(x, y, 19) - 0.5) * 16
+
+      const redBase = [
+        paper[0] + (red[0] - paper[0]) * redDensity,
+        paper[1] + (red[1] - paper[1]) * redDensity,
+        paper[2] + (red[2] - paper[2]) * redDensity,
+      ]
+
+      data[index] = redBase[0] + (teal[0] - redBase[0]) * tealDensity + grain
+      data[index + 1] =
+        redBase[1] + (teal[1] - redBase[1]) * tealDensity + grain
+      data[index + 2] =
+        redBase[2] + (teal[2] - redBase[2]) * tealDensity + grain
+    }
+  }
+
+  ctx.putImageData(image, 0, 0)
+}
+
+/**
+ * Gravure : hachures diagonales dont l'épaisseur suit les ombres, doublées
+ * d'une trame croisée dans les zones les plus sombres. `effect` règle la
+ * finesse des hachures.
+ */
+function applyEngraving(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: number,
+) {
+  const image = ctx.getImageData(0, 0, width, height)
+  const data = image.data
+  const scale = Math.min(width, height) / 300
+  const finesse = clamp01(effect)
+  const spacing = (3 + (1 - finesse) * 7) * scale
+  const angle = -Math.PI / 5
+  const crossAngle = Math.PI / 3
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const crossCos = Math.cos(crossAngle)
+  const crossSin = Math.sin(crossAngle)
+  const ink = mixColor(parseColor(SHADOW), parseColor(INK), 0.22)
+  const softness = Math.max(0.8, spacing * 0.15)
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const luminance = pixelLuminance(data, index)
+      const phase = (x * cos + y * sin) / spacing
+      const fraction = phase - Math.floor(phase)
+      const threshold = 0.1 + (1 - luminance) * 0.68
+      const main = Math.max(
+        0,
+        Math.min(1, (threshold - fraction) / softness + 0.5),
+      )
+
+      const crossPhase = (x * crossCos + y * crossSin) / spacing
+      const crossFraction = crossPhase - Math.floor(crossPhase)
+      const darkness = Math.max(0, (1 - luminance - 0.42) / 0.58)
+      const crossThreshold = 0.08 + darkness * 0.62
+      const cross =
+        Math.max(
+          0,
+          Math.min(1, (crossThreshold - crossFraction) / softness + 0.5),
+        ) * darkness
+
+      const coverage = Math.max(main * 0.9, cross * 0.55)
+      data[index] += (ink[0] - data[index]) * coverage
+      data[index + 1] += (ink[1] - data[index + 1]) * coverage
+      data[index + 2] += (ink[2] - data[index + 2]) * coverage
+    }
+  }
+
+  ctx.putImageData(image, 0, 0)
+}
+
+/**
+ * Papier vieilli : teinte kraft, taches, fibres et pliures. `effect` règle
+ * l'intensité du vieillissement.
+ */
+function applyKraft(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: number,
+) {
+  const image = ctx.getImageData(0, 0, width, height)
+  const data = image.data
+  const scale = Math.min(width, height) / 300
+  const age = clamp01(effect)
+  const tint = parseColor(KRAFT)
+  const maxDistance = Math.hypot(width, height) / 2
+  const tintAmount = age * 0.14
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const stain = fbm(x / (90 * scale), y / (90 * scale), 3, 71) - 0.5
+      const fiber = fbm(x / (8 * scale), y / (1.9 * scale), 2, 83) - 0.5
+      const grain = hashNoise(x, y, 97) - 0.5
+      const crease = Math.abs(
+        Math.sin((x + y * 0.55) / (46 * scale) + stain * 6),
+      )
+      const fold = Math.max(0, 1 - crease * 2.1) ** 5
+      const edgeDistance = Math.hypot(x - width / 2, y - height / 2) / maxDistance
+      const edge = Math.max(0, edgeDistance - 0.55) * age * 26
+      const value = stain * (14 + age * 26) + fiber * (10 + age * 10) + grain * 10
+
+      data[index] =
+        data[index] +
+        (tint[0] - data[index]) * tintAmount +
+        value +
+        age * 18 -
+        fold * age * 28 -
+        edge
+      data[index + 1] =
+        data[index + 1] +
+        (tint[1] - data[index + 1]) * tintAmount +
+        value * 0.96 +
+        age * 8 -
+        fold * age * 24 -
+        edge
+      data[index + 2] =
+        data[index + 2] +
+        (tint[2] - data[index + 2]) * tintAmount +
+        value * 0.86 -
+        age * 10 -
+        fold * age * 18 -
+        edge
+    }
+  }
+
+  ctx.putImageData(image, 0, 0)
+}
+
+/**
  * Rend l'image filtrée à la taille demandée (aperçu comme export).
  * `none` renvoie simplement l'image recadrée ; `null` si l'image n'est pas
  * encore décodée.
@@ -414,6 +666,7 @@ export function renderFilteredImage(
   width: number,
   height: number,
   poster: PosterOptions = DEFAULT_POSTER_OPTIONS,
+  effect: number = DEFAULT_FILTER_EFFECT,
 ): HTMLCanvasElement | null {
   if (width <= 0 || height <= 0) return null
   const source = sourceSize(image)
@@ -437,6 +690,18 @@ export function renderFilteredImage(
     case 'poster':
       applyPoster(ctx, width, height, poster)
       break
+    case 'halftone':
+      applyHalftone(ctx, width, height, effect)
+      break
+    case 'riso':
+      applyRiso(ctx, width, height, effect)
+      break
+    case 'engraving':
+      applyEngraving(ctx, width, height, effect)
+      break
+    case 'kraft':
+      applyKraft(ctx, width, height, effect)
+      break
     case 'paper':
       applyPaper(ctx, width, height)
       break
@@ -448,13 +713,21 @@ export function renderFilteredImage(
   return canvas
 }
 
-const MAX_CACHE_PER_IMAGE = 4
+const MAX_CACHE_PER_IMAGE = 8
 
-/** Clé de cache : la sérigraphie dépend aussi de ses réglages. */
-function cacheKey(filter: FilterId, poster: PosterOptions) {
-  return filter === 'poster'
-    ? `${filter}:${poster.accent}:${poster.levels}:${poster.density}`
-    : filter
+/** Clé de cache : la sérigraphie et les textures dépendent de leurs réglages. */
+function cacheKey(
+  filter: FilterId,
+  poster: PosterOptions,
+  effect: number,
+) {
+  if (filter === 'poster') {
+    return `${filter}:${poster.accent}:${poster.levels}:${poster.density}`
+  }
+  if (filter in FILTER_EFFECTS) {
+    return `${filter}:${Math.round(effect * 100)}`
+  }
+  return filter
 }
 
 /** Cache des filtres pleine résolution, par image et par réglage (LRU simple). */
@@ -464,6 +737,7 @@ export function getFilteredImage(
   image: HTMLImageElement,
   filter: FilterId,
   poster: PosterOptions = DEFAULT_POSTER_OPTIONS,
+  effect: number = DEFAULT_FILTER_EFFECT,
 ): HTMLCanvasElement | null {
   if (filter === 'none') return null
   const source = sourceSize(image)
@@ -475,7 +749,7 @@ export function getFilteredImage(
     cache.set(image, entries)
   }
 
-  const key = cacheKey(filter, poster)
+  const key = cacheKey(filter, poster, effect)
   const cached = entries.get(key)
   if (cached) {
     entries.delete(key)
@@ -489,6 +763,7 @@ export function getFilteredImage(
     source.width,
     source.height,
     poster,
+    effect,
   )
   if (!rendered) return null
   entries.set(key, rendered)
