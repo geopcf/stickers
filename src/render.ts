@@ -21,6 +21,9 @@ export type TextBackground =
   | 'plum'
   | 'slate'
 
+/** Couleur d'aplat : teinte de la palette ou couleur libre (« #rrggbb »). */
+export type TextBackgroundValue = TextBackground | `#${string}`
+
 export const TEXT_BACKGROUND_OPTIONS: {
   value: TextBackground
   label: string
@@ -53,6 +56,34 @@ export interface TextTransform {
   fontScale: number
 }
 
+/** Décalage et échelle d'un élément de la signature du bas (logo ou email). */
+export interface FooterTransform {
+  x: number
+  y: number
+  scale: number
+}
+
+/** Image ajoutée par-dessus le visuel, déplaçable et redimensionnable. */
+export interface OverlayImage {
+  id: number
+  image: HTMLImageElement
+  /** Décalage du centre par rapport au centre du visuel. */
+  x: number
+  y: number
+  /** Taille de base, avant échelle. */
+  width: number
+  height: number
+  scale: number
+}
+
+/** Éléments sélectionnables dans l'aperçu. */
+export type SelectableKey =
+  | 'title'
+  | 'subtitle'
+  | 'note'
+  | 'footerLogo'
+  | 'footerEmail'
+
 export interface Design {
   title: string
   subtitle: string
@@ -75,9 +106,9 @@ export interface Design {
   titleAngle: number
   /** Inclinaison du bloc sous-titre, en degrés. */
   subtitleAngle: number
-  titleBackground: TextBackground
-  subtitleBackground: TextBackground
-  noteBackground: TextBackground
+  titleBackground: TextBackgroundValue
+  subtitleBackground: TextBackgroundValue
+  noteBackground: TextBackgroundValue
   titleTransform: TextTransform
   subtitleTransform: TextTransform
   noteTransform: TextTransform
@@ -93,6 +124,14 @@ export interface Design {
   posterLevels: number
   /** Part d'encre complémentaire dans les ombres (0 à 1). */
   posterDensity: number
+  /** Signature du bas : logo affiché, email affiché et leurs réglages. */
+  showFooterLogo: boolean
+  showFooterEmail: boolean
+  footerLogoTransform: FooterTransform
+  footerEmailTransform: FooterTransform
+  /** Opacité de la signature, de 0 (invisible) à 1 (pleine). */
+  footerLogoOpacity: number
+  footerEmailOpacity: number
 }
 
 export interface Box {
@@ -106,9 +145,13 @@ export interface RenderResult {
   titleBox: Box | null
   subtitleBox: Box | null
   noteBox: Box | null
+  footerLogoBox: Box | null
+  footerEmailBox: Box | null
   titleMaxScale: number
   subtitleMaxScale: number
   noteMaxScale: number
+  footerLogoMaxScale: number
+  footerEmailMaxScale: number
   /** Taille de police réellement rendue (après échelle uniforme). */
   titleFontSize: number
   subtitleFontSize: number
@@ -122,7 +165,7 @@ export interface RenderAssets {
 }
 
 export interface RenderOptions {
-  selected?: 'title' | 'subtitle' | 'note' | null
+  selected?: SelectableKey | null
   showGuides?: boolean
   /** Fond uni : le voile sombre n'est posé que si un texte est nu. */
   plainBackground?: boolean
@@ -188,6 +231,39 @@ const TEXT_BACKGROUND_MAP: Record<
   rose: { fill: ROSE, text: '#0B0B0B' },
   plum: { fill: PLUM, text: LIGHT },
   slate: { fill: SLATE, text: LIGHT },
+}
+
+/** Encre de texte lisible (noir ou crème) sur une couleur de fond libre. */
+function readableInk(hex: string) {
+  const clean = hex.replace('#', '')
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((char) => char + char)
+          .join('')
+      : clean
+  const value = Number.parseInt(full, 16)
+  if (!Number.isFinite(value)) return LIGHT
+
+  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map(
+    (channel) => {
+      const ratio = channel / 255
+      return ratio <= 0.03928
+        ? ratio / 12.92
+        : ((ratio + 0.055) / 1.055) ** 2.4
+    },
+  )
+  const luminance = r * 0.2126 + g * 0.7152 + b * 0.0722
+  return luminance > 0.4 ? '#0B0B0B' : LIGHT
+}
+
+/** Aplat et encre de texte pour une teinte de la palette ou une couleur libre. */
+export function textBackgroundTheme(value: TextBackgroundValue) {
+  if (value.startsWith('#')) {
+    return { fill: value, text: readableInk(value) }
+  }
+  return TEXT_BACKGROUND_MAP[value as TextBackground]
 }
 
 const EMAIL = 'section.briesenart@seineetmarne.pcf.fr'
@@ -596,9 +672,9 @@ export function renderDesign(
   const { width, height } = DIMENSIONS[design.format]
   const ratio = Math.max(1, options.pixelRatio ?? 1)
   const { background, logo, logo2 } = assets
-  const titleTheme = TEXT_BACKGROUND_MAP[design.titleBackground]
-  const subtitleTheme = TEXT_BACKGROUND_MAP[design.subtitleBackground]
-  const noteTheme = TEXT_BACKGROUND_MAP[design.noteBackground]
+  const titleTheme = textBackgroundTheme(design.titleBackground)
+  const subtitleTheme = textBackgroundTheme(design.subtitleBackground)
+  const noteTheme = textBackgroundTheme(design.noteBackground)
 
   canvas.width = Math.round(width * ratio)
   canvas.height = Math.round(height * ratio)
@@ -609,9 +685,13 @@ export function renderDesign(
       titleBox: null,
       subtitleBox: null,
       noteBox: null,
+      footerLogoBox: null,
+      footerEmailBox: null,
       titleMaxScale: 2,
       subtitleMaxScale: 2,
       noteMaxScale: 2,
+      footerLogoMaxScale: 3,
+      footerEmailMaxScale: 3,
       titleFontSize: 0,
       subtitleFontSize: 0,
       noteFontSize: 0,
@@ -1185,8 +1265,13 @@ export function renderDesign(
 
   // Signature en bas du visuel : logo de la section + email, ou
   // emblème blanc + nom « Cartographe encarté ». Le visuel Roussel 2027
-  // intègre déjà sa signature : on ne superpose alors rien.
+  // intègre déjà sa signature : on ne superpose alors rien. Le logo et
+  // l'email se déplacent, se redimensionnent et se masquent séparément.
   const rousselMode = design.identity === 'roussel'
+  let footerLogoBox: Box | null = null
+  let footerEmailBox: Box | null = null
+  let footerLogoMaxScale = 3
+  let footerEmailMaxScale = 3
 
   if (!rousselMode) {
     const cartographeMode = design.identity === 'cartographe'
@@ -1202,48 +1287,119 @@ export function renderDesign(
       mark && mark.naturalWidth > 0
         ? mark.naturalHeight / mark.naturalWidth
         : logoRatio
-    const markHeight = cartographeMode
+    const markBaseHeight = cartographeMode
       ? LOGO_WIDTH * logoRatio
       : LOGO_WIDTH * markRatio
-    const markWidth = markRatio > 0 ? markHeight / markRatio : LOGO_WIDTH
+    const markBaseWidth =
+      markRatio > 0 ? markBaseHeight / markRatio : LOGO_WIDTH
     // L'emblème cartographe est posé un peu plus bas, plus près du nom.
     const markOffset = cartographeMode ? 12 : 0
-    const markTop = mark
-      ? footerY - FOOTER_SIZE / 2 - 26 - markHeight + markOffset
-      : footerY - FOOTER_SIZE / 2 - 16
-    const fadeTop = Math.max(0, markTop - 80)
+    const markBaseTop =
+      footerY - FOOTER_SIZE / 2 - 26 - markBaseHeight + markOffset
 
-    const bottomFade = ctx.createLinearGradient(0, fadeTop, 0, height)
-    bottomFade.addColorStop(0, 'rgba(11, 11, 11, 0)')
-    bottomFade.addColorStop(1, 'rgba(11, 11, 11, 0.55)')
-    ctx.fillStyle = bottomFade
-    ctx.fillRect(0, fadeTop, width, height - fadeTop)
+    const logoScale = clamp(design.footerLogoTransform.scale, 0.4, 4)
+    const emailScale = clamp(design.footerEmailTransform.scale, 0.4, 4)
+    const logoOpacity = clamp(design.footerLogoOpacity, 0, 1)
+    const emailOpacity = clamp(design.footerEmailOpacity, 0, 1)
 
-    if (mark && mark.complete && mark.naturalWidth > 0) {
-      const markLeft = (width - markWidth) / 2
+    const markWidth = markBaseWidth * logoScale
+    const markHeight = markBaseHeight * logoScale
+    const markCenterX = width / 2 + design.footerLogoTransform.x
+    const markCenterY =
+      markBaseTop + markBaseHeight / 2 + design.footerLogoTransform.y
+    const markLeft = markCenterX - markWidth / 2
+    const markTop = markCenterY - markHeight / 2
+
+    const emailSize = FOOTER_SIZE * emailScale
+    const emailX = width / 2 + design.footerEmailTransform.x
+    const emailY = footerY + design.footerEmailTransform.y
+
+    setFont(ctx, emailSize, 500, UI_FAMILY, 0.01)
+    const emailWidth = ctx.measureText(footerText).width
+
+    const showLogo = design.showFooterLogo && !!mark
+    const showEmail = design.showFooterEmail
+
+    // Le dégradé du bas garde sa place d'origine : déplacer la signature ne
+    // doit pas assombrir toute l'image.
+    if (showLogo || showEmail) {
+      const baseMarkTop = mark
+        ? markBaseTop
+        : footerY - FOOTER_SIZE / 2 - 16
+      const fadeTop = Math.max(0, baseMarkTop - 80)
+
+      const bottomFade = ctx.createLinearGradient(0, fadeTop, 0, height)
+      bottomFade.addColorStop(0, 'rgba(11, 11, 11, 0)')
+      bottomFade.addColorStop(1, 'rgba(11, 11, 11, 0.55)')
+      ctx.fillStyle = bottomFade
+      ctx.fillRect(0, fadeTop, width, height - fadeTop)
+    }
+
+    if (showLogo && mark && mark.complete && mark.naturalWidth > 0) {
       ctx.save()
+      ctx.globalAlpha = logoOpacity
       ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
       ctx.shadowBlur = 18
       ctx.shadowOffsetY = 4
       ctx.drawImage(mark, markLeft, markTop, markWidth, markHeight)
       ctx.restore()
+
+      footerLogoBox = {
+        x: markLeft,
+        y: markTop,
+        width: markWidth,
+        height: markHeight,
+      }
+      footerLogoMaxScale = Math.max(
+        0.4,
+        Math.min(4, (width - SAFE_MARGIN * 2) / Math.max(1, markBaseWidth)),
+      )
     }
 
-    setFont(ctx, FOOTER_SIZE, 500, UI_FAMILY, 0.01)
-    ctx.save()
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
-    ctx.shadowBlur = 10
-    ctx.fillStyle = LIGHT
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(footerText, width / 2, footerY)
-    ctx.restore()
+    if (showEmail) {
+      setFont(ctx, emailSize, 500, UI_FAMILY, 0.01)
+      ctx.save()
+      ctx.globalAlpha = emailOpacity
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+      ctx.shadowBlur = 10
+      ctx.fillStyle = LIGHT
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(footerText, emailX, emailY)
+      ctx.restore()
+
+      footerEmailBox = {
+        x: emailX - emailWidth / 2,
+        y: emailY - emailSize / 2,
+        width: emailWidth,
+        height: emailSize,
+      }
+      footerEmailMaxScale = Math.max(
+        0.4,
+        Math.min(
+          4,
+          (width - SAFE_MARGIN * 2) / Math.max(1, emailWidth / emailScale),
+        ),
+      )
+    }
   }
 
   // Repères d'édition (jamais exportés).
   if (options.showGuides && options.selected) {
-    const boxes = { title: titleBox, subtitle: subtitleBox, note: noteBox }
-    const labels = { title: 'Titre', subtitle: 'Sous-titre', note: 'Note' }
+    const boxes: Record<SelectableKey, Box | null> = {
+      title: titleBox,
+      subtitle: subtitleBox,
+      note: noteBox,
+      footerLogo: footerLogoBox,
+      footerEmail: footerEmailBox,
+    }
+    const labels: Record<SelectableKey, string> = {
+      title: 'Titre',
+      subtitle: 'Sous-titre',
+      note: 'Note',
+      footerLogo: 'Logo',
+      footerEmail: 'Email',
+    }
     const box = boxes[options.selected]
     if (box) {
       drawSelectionBox(ctx, box, labels[options.selected])
@@ -1256,9 +1412,13 @@ export function renderDesign(
     titleBox,
     subtitleBox,
     noteBox,
+    footerLogoBox,
+    footerEmailBox,
     titleMaxScale,
     subtitleMaxScale,
     noteMaxScale,
+    footerLogoMaxScale,
+    footerEmailMaxScale,
     titleFontSize: hasTitle ? titleTextSize : 0,
     subtitleFontSize,
     noteFontSize,

@@ -26,11 +26,12 @@ import {
   renderDesign,
   type Box,
   type Design,
+  type FooterTransform,
   type Format,
   type Identity,
   type RenderResult,
   type TextAlign,
-  type TextBackground,
+  type TextBackgroundValue,
   type TextTransform,
 } from './render'
 const title = ref('Liberté de circulation')
@@ -52,9 +53,9 @@ const alignSubtitle = ref<TextAlign>('center')
 const alignNote = ref<TextAlign>('center')
 const titleAngle = ref(DEFAULT_TITLE_ANGLE)
 const subtitleAngle = ref(DEFAULT_SUBTITLE_ANGLE)
-const titleBackground = ref<TextBackground>('navy')
-const subtitleBackground = ref<TextBackground>('orange')
-const noteBackground = ref<TextBackground>('cream')
+const titleBackground = ref<TextBackgroundValue>('navy')
+const subtitleBackground = ref<TextBackgroundValue>('orange')
+const noteBackground = ref<TextBackgroundValue>('cream')
 const backgroundId = ref(DEFAULT_BACKGROUND)
 const showAiBackgrounds = ref(false)
 const backgroundFilter = ref<FilterId>('none')
@@ -81,7 +82,17 @@ const titleTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
 const subtitleTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
 const noteTransform = reactive({ x: 0, y: 0, scale: 1, fontScale: 1 })
 
+// Signature du bas : logo et email, masquables et repositionnables.
+const showFooterLogo = ref(true)
+const showFooterEmail = ref(true)
+const footerLogoTransform = reactive<FooterTransform>({ x: 0, y: 0, scale: 1 })
+const footerEmailTransform = reactive<FooterTransform>({ x: 0, y: 0, scale: 1 })
+const footerLogoOpacity = ref(100)
+const footerEmailOpacity = ref(100)
+
 type TextKey = 'title' | 'subtitle' | 'note'
+type FooterKey = 'footerLogo' | 'footerEmail'
+type ElementKey = TextKey | FooterKey
 
 const transforms: Record<TextKey, TextTransform> = {
   title: titleTransform,
@@ -89,19 +100,34 @@ const transforms: Record<TextKey, TextTransform> = {
   note: noteTransform,
 }
 
+const footerTransforms: Record<FooterKey, FooterTransform> = {
+  footerLogo: footerLogoTransform,
+  footerEmail: footerEmailTransform,
+}
+
+function transformOf(key: ElementKey) {
+  return key === 'footerLogo' || key === 'footerEmail'
+    ? footerTransforms[key]
+    : transforms[key]
+}
+
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const layout = ref<RenderResult>({
   titleBox: null,
   subtitleBox: null,
   noteBox: null,
+  footerLogoBox: null,
+  footerEmailBox: null,
   titleMaxScale: 2,
   subtitleMaxScale: 2,
   noteMaxScale: 2,
+  footerLogoMaxScale: 3,
+  footerEmailMaxScale: 3,
   titleFontSize: 0,
   subtitleFontSize: 0,
   noteFontSize: 0,
 })
-const selected = ref<TextKey | null>(null)
+const selected = ref<ElementKey | null>(null)
 
 // Protection par mot de passe volontairement simple : le mot de passe est
 // présent en clair dans le code. À changer ici.
@@ -125,7 +151,7 @@ function unlock() {
 
 interface DragState {
   pointerId: number
-  key: TextKey
+  key: ElementKey
   mode: 'move' | 'resize'
   startX: number
   startY: number
@@ -275,17 +301,42 @@ const design = computed<Design>(() => ({
   posterAccent: posterAccent.value,
   posterLevels: posterLevels.value,
   posterDensity: posterDensity.value,
+  showFooterLogo: showFooterLogo.value,
+  showFooterEmail: showFooterEmail.value,
+  footerLogoTransform: { ...footerLogoTransform },
+  footerEmailTransform: { ...footerEmailTransform },
+  footerLogoOpacity: footerLogoOpacity.value / 100,
+  footerEmailOpacity: footerEmailOpacity.value / 100,
 }))
 
 const filterEffectLabel = computed(
   () => FILTER_EFFECTS[backgroundFilter.value]?.label ?? null,
 )
 
-function backgroundSwatch(value: TextBackground) {
+function backgroundSwatch(value: TextBackgroundValue) {
+  if (value.startsWith('#')) return value
   return (
     TEXT_BACKGROUND_OPTIONS.find((option) => option.value === value)?.color ??
     '#0B0B0B'
   )
+}
+
+/** La couleur choisie vient-elle du sélecteur libre plutôt que de la palette ? */
+function isCustomColor(value: TextBackgroundValue) {
+  return value.startsWith('#')
+}
+
+/** Couleur affichée par le sélecteur libre : la teinte courante. */
+function pickerColor(value: TextBackgroundValue) {
+  return isCustomColor(value) ? value : backgroundSwatch(value)
+}
+
+function setCustomColor(event: Event, key: TextKey) {
+  const input = event.target as HTMLInputElement
+  const value = input.value as TextBackgroundValue
+  if (key === 'title') titleBackground.value = value
+  else if (key === 'subtitle') subtitleBackground.value = value
+  else noteBackground.value = value
 }
 
 let frame = 0
@@ -318,7 +369,10 @@ function scheduleDraw() {
 watch(design, scheduleDraw, { deep: true })
 watch(selected, scheduleDraw)
 
-function clampBoxOffset(box: Box | null, transform: TextTransform) {
+function clampBoxOffset(
+  box: Box | null,
+  transform: { x: number; y: number },
+) {
   const canvas = canvasRef.value
   if (!box || !canvas) return
 
@@ -359,9 +413,17 @@ watch(layout, (result) => {
   if (noteTransform.scale > result.noteMaxScale) {
     noteTransform.scale = result.noteMaxScale
   }
+  if (footerLogoTransform.scale > result.footerLogoMaxScale) {
+    footerLogoTransform.scale = result.footerLogoMaxScale
+  }
+  if (footerEmailTransform.scale > result.footerEmailMaxScale) {
+    footerEmailTransform.scale = result.footerEmailMaxScale
+  }
   clampBoxOffset(result.titleBox, titleTransform)
   clampBoxOffset(result.subtitleBox, subtitleTransform)
   clampBoxOffset(result.noteBox, noteTransform)
+  clampBoxOffset(result.footerLogoBox, footerLogoTransform)
+  clampBoxOffset(result.footerEmailBox, footerEmailTransform)
 })
 
 async function loadFonts() {
@@ -538,13 +600,16 @@ function isInside(
   )
 }
 
-function alignOf(key: TextKey): TextAlign {
+function alignOf(key: ElementKey): TextAlign {
+  if (key === 'footerLogo' || key === 'footerEmail') return 'center'
   if (key === 'title') return alignTitle.value
   if (key === 'subtitle') return alignSubtitle.value
   return alignNote.value
 }
 
-function maxScaleOf(key: TextKey) {
+function maxScaleOf(key: ElementKey) {
+  if (key === 'footerLogo') return layout.value.footerLogoMaxScale
+  if (key === 'footerEmail') return layout.value.footerEmailMaxScale
   if (key === 'title') return layout.value.titleMaxScale
   if (key === 'subtitle') return layout.value.subtitleMaxScale
   return layout.value.noteMaxScale
@@ -558,7 +623,9 @@ function handlePoint(box: Box, sx: number, sy: number) {
   }
 }
 
-function boxFor(key: TextKey): Box | null {
+function boxFor(key: ElementKey): Box | null {
+  if (key === 'footerLogo') return layout.value.footerLogoBox
+  if (key === 'footerEmail') return layout.value.footerEmailBox
   if (key === 'title') return layout.value.titleBox
   if (key === 'subtitle') return layout.value.subtitleBox
   return layout.value.noteBox
@@ -590,17 +657,19 @@ function onPointerDown(event: PointerEvent) {
   const point = pointFromEvent(event)
   if (!canvas || !point) return
 
-  const boxes: Record<TextKey, Box | null> = {
+  const boxes: Record<ElementKey, Box | null> = {
     title: layout.value.titleBox,
     subtitle: layout.value.subtitleBox,
     note: layout.value.noteBox,
+    footerLogo: layout.value.footerLogoBox,
+    footerEmail: layout.value.footerEmailBox,
   }
 
   // Un clic sur une poignée du cadre sélectionné redimensionne le bloc.
   const handleHit = handleAt(point)
   if (handleHit) {
     const { key, box: selectedBox, sx, sy } = handleHit
-    const transform = transforms[key]
+    const transform = transformOf(key)
     const boxCenterX = selectedBox.x + selectedBox.width / 2
     const boxCenterY = selectedBox.y + selectedBox.height / 2
     const oppositeX = boxCenterX - (sx * selectedBox.width) / 2
@@ -635,10 +704,17 @@ function onPointerDown(event: PointerEvent) {
     return
   }
 
-  let hit: TextKey | null = null
+  let hit: ElementKey | null = null
 
-  // La note est dessinée au-dessus du sous-titre : on la teste en premier.
-  for (const key of ['note', 'subtitle', 'title'] as const) {
+  // La signature est dessinée en dernier : on la teste avant les textes,
+  // puis la note, qui est dessinée au-dessus du sous-titre.
+  for (const key of [
+    'footerEmail',
+    'footerLogo',
+    'note',
+    'subtitle',
+    'title',
+  ] as const) {
     const box = boxes[key]
     if (box && isInside(box, point)) {
       hit = key
@@ -653,7 +729,7 @@ function onPointerDown(event: PointerEvent) {
   const box = boxes[hit]
   if (!box) return
 
-  const transform = transforms[hit]
+  const transform = transformOf(hit)
   dragging.value = {
     pointerId: event.pointerId,
     key: hit,
@@ -688,7 +764,7 @@ function onPointerMove(event: PointerEvent) {
   }
   if (event.pointerId !== state.pointerId) return
 
-  const transform = transforms[state.key]
+  const transform = transformOf(state.key)
 
   if (state.mode === 'resize') {
     const oppositeX = state.boxCenterX - (state.sx * state.boxWidth) / 2
@@ -757,17 +833,29 @@ function resetTransforms() {
     transform.scale = 1
     transform.fontScale = 1
   }
+  for (const transform of Object.values(footerTransforms)) {
+    transform.x = 0
+    transform.y = 0
+    transform.scale = 1
+  }
+  showFooterLogo.value = true
+  showFooterEmail.value = true
+  footerLogoOpacity.value = 100
+  footerEmailOpacity.value = 100
   selected.value = null
   hoveringHandle.value = false
 }
 
 /**
- * Centre les textes horizontalement : annule les décalages horizontaux et
- * repasse l'alignement au centre, sans toucher à la position verticale ni aux
- * tailles.
+ * Centre les textes et la signature horizontalement : annule les décalages
+ * horizontaux et repasse l'alignement au centre, sans toucher à la position
+ * verticale ni aux tailles.
  */
 function centerTexts() {
   for (const transform of Object.values(transforms)) {
+    transform.x = 0
+  }
+  for (const transform of Object.values(footerTransforms)) {
     transform.x = 0
   }
   alignTitle.value = 'center'
@@ -1342,6 +1430,20 @@ async function download() {
                     >
                       <span class="color-dot" aria-hidden="true"></span>
                     </button>
+                    <label
+                      class="color-option custom-color"
+                      :class="{ active: isCustomColor(titleBackground) }"
+                      :style="{ '--swatch': pickerColor(titleBackground) }"
+                      title="Couleur personnalisée"
+                    >
+                      <input
+                        type="color"
+                        :value="pickerColor(titleBackground)"
+                        aria-label="Couleur personnalisée du titre"
+                        @input="setCustomColor($event, 'title')"
+                      />
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </label>
                   </div>
                 </div>
                 <div class="color-row">
@@ -1365,6 +1467,20 @@ async function download() {
                     >
                       <span class="color-dot" aria-hidden="true"></span>
                     </button>
+                    <label
+                      class="color-option custom-color"
+                      :class="{ active: isCustomColor(subtitleBackground) }"
+                      :style="{ '--swatch': pickerColor(subtitleBackground) }"
+                      title="Couleur personnalisée"
+                    >
+                      <input
+                        type="color"
+                        :value="pickerColor(subtitleBackground)"
+                        aria-label="Couleur personnalisée du sous-titre"
+                        @input="setCustomColor($event, 'subtitle')"
+                      />
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </label>
                   </div>
                 </div>
                 <div class="color-row">
@@ -1388,6 +1504,20 @@ async function download() {
                     >
                       <span class="color-dot" aria-hidden="true"></span>
                     </button>
+                    <label
+                      class="color-option custom-color"
+                      :class="{ active: isCustomColor(noteBackground) }"
+                      :style="{ '--swatch': pickerColor(noteBackground) }"
+                      title="Couleur personnalisée"
+                    >
+                      <input
+                        type="color"
+                        :value="pickerColor(noteBackground)"
+                        aria-label="Couleur personnalisée de la note"
+                        @input="setCustomColor($event, 'note')"
+                      />
+                      <span class="color-dot" aria-hidden="true"></span>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1667,7 +1797,7 @@ async function download() {
                   class="recenter-button"
                   @click="centerTexts"
                 >
-                  Centrer horizontalement
+                  Tout centrer
                 </button>
                 <button
                   type="button"
@@ -1677,6 +1807,177 @@ async function download() {
                   Réinitialiser positions et tailles
                 </button>
               </div>
+            </div>
+          </div>
+        </details>
+
+        <details class="group">
+          <summary>
+            <span>Signature en bas</span>
+            <span class="group-value">logo · email</span>
+          </summary>
+          <div class="group-body">
+            <p class="field-hint">
+              Déplacez, redimensionnez ou masquez le logo et l'email posés en
+              bas du visuel. Ils se sélectionnent aussi directement sur
+              l'aperçu.
+            </p>
+            <p v-if="identity === 'roussel'" class="field-hint">
+              La signature « Aucune » est déjà intégrée au visuel : ces réglages
+              ne s'appliquent pas.
+            </p>
+
+            <div
+              class="text-control"
+              :class="{ active: selected === 'footerLogo' }"
+              @pointerdown="selected = 'footerLogo'"
+            >
+              <div class="text-control-head">
+                <span>Logo</span>
+                <label class="check" :class="{ active: showFooterLogo }">
+                  <input v-model="showFooterLogo" type="checkbox" />
+                  Afficher
+                </label>
+              </div>
+              <div class="text-control-head zoom-head">
+                <span>Taille</span>
+                <span class="scale-value">
+                  {{ Math.round(footerLogoTransform.scale * 100) }} %
+                </span>
+              </div>
+              <input
+                v-model.number="footerLogoTransform.scale"
+                type="range"
+                min="0.4"
+                :max="Math.max(0.4, layout.footerLogoMaxScale)"
+                step="0.01"
+                aria-label="Taille du logo"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Décalage horizontal</span>
+                <span class="scale-value">
+                  {{ Math.round(footerLogoTransform.x) }} px
+                </span>
+              </div>
+              <input
+                v-model.number="footerLogoTransform.x"
+                type="range"
+                :min="-dimensions.width / 2"
+                :max="dimensions.width / 2"
+                step="1"
+                aria-label="Position horizontale du logo"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Décalage vertical</span>
+                <span class="scale-value">
+                  {{ Math.round(footerLogoTransform.y) }} px
+                </span>
+              </div>
+              <input
+                v-model.number="footerLogoTransform.y"
+                type="range"
+                :min="-dimensions.height + 120"
+                max="40"
+                step="1"
+                aria-label="Position verticale du logo"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Opacité</span>
+                <span class="scale-value">{{ footerLogoOpacity }} %</span>
+              </div>
+              <input
+                v-model.number="footerLogoOpacity"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                aria-label="Opacité du logo"
+              />
+            </div>
+
+            <div
+              class="text-control"
+              :class="{ active: selected === 'footerEmail' }"
+              @pointerdown="selected = 'footerEmail'"
+            >
+              <div class="text-control-head">
+                <span>Email</span>
+                <label class="check" :class="{ active: showFooterEmail }">
+                  <input v-model="showFooterEmail" type="checkbox" />
+                  Afficher
+                </label>
+              </div>
+              <div class="text-control-head zoom-head">
+                <span>Taille</span>
+                <span class="scale-value">
+                  {{ Math.round(footerEmailTransform.scale * 100) }} %
+                </span>
+              </div>
+              <input
+                v-model.number="footerEmailTransform.scale"
+                type="range"
+                min="0.4"
+                :max="Math.max(0.4, layout.footerEmailMaxScale)"
+                step="0.01"
+                aria-label="Taille de l'email"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Décalage horizontal</span>
+                <span class="scale-value">
+                  {{ Math.round(footerEmailTransform.x) }} px
+                </span>
+              </div>
+              <input
+                v-model.number="footerEmailTransform.x"
+                type="range"
+                :min="-dimensions.width / 2"
+                :max="dimensions.width / 2"
+                step="1"
+                aria-label="Position horizontale de l'email"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Décalage vertical</span>
+                <span class="scale-value">
+                  {{ Math.round(footerEmailTransform.y) }} px
+                </span>
+              </div>
+              <input
+                v-model.number="footerEmailTransform.y"
+                type="range"
+                :min="-dimensions.height + 120"
+                max="40"
+                step="1"
+                aria-label="Position verticale de l'email"
+              />
+              <div class="text-control-head zoom-head">
+                <span>Opacité</span>
+                <span class="scale-value">{{ footerEmailOpacity }} %</span>
+              </div>
+              <input
+                v-model.number="footerEmailOpacity"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                aria-label="Opacité de l'email"
+              />
+            </div>
+
+            <div class="reset-actions">
+              <button
+                type="button"
+                class="recenter-button"
+                @click="centerTexts"
+              >
+                Tout centrer
+              </button>
+              <button
+                type="button"
+                class="reset-link"
+                @click="resetTransforms"
+              >
+                Réinitialiser positions et tailles
+              </button>
             </div>
           </div>
         </details>
