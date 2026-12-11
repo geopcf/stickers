@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {
   BACKGROUNDS,
   DEFAULT_BACKGROUND,
+  ROUSSEL_BACKGROUND,
+  ROUSSEL_BACKGROUND_FILL,
   getBackground,
 } from './backgrounds'
 import {
@@ -31,7 +33,7 @@ import {
 const title = ref('Liberté de circulation')
 const subtitle = ref("et d'installation")
 const note = ref('')
-const format = ref<Format>('4:5')
+const format = ref<Format>('1:1')
 const identity = ref<Identity>('pcf')
 const highlightTitle = ref(true)
 const highlightSubtitle = ref(true)
@@ -184,6 +186,14 @@ const filterLabel = computed(
     FILTER_OPTIONS.find((option) => option.value === backgroundFilter.value)
       ?.label ?? 'Aucun',
 )
+const rousselBackground = computed(
+  () => backgroundId.value === ROUSSEL_BACKGROUND,
+)
+const identityLabel = computed(() => {
+  if (identity.value === 'cartographe') return 'Carto'
+  if (identity.value === 'roussel') return 'Roussel 2027'
+  return 'PCF'
+})
 
 const design = computed<Design>(() => ({
   title: title.value,
@@ -241,6 +251,8 @@ function draw() {
       selected: selected.value,
       showGuides: true,
       plainBackground: plainBackground.value,
+      backgroundAlign: rousselBackground.value ? 'bottom' : 'center',
+      backgroundFill: ROUSSEL_BACKGROUND_FILL,
     },
   )
 }
@@ -430,6 +442,14 @@ async function onBackgroundFile(event: Event) {
   scheduleDraw()
 }
 
+// La signature Roussel 2027 est un preset : le visuel de campagne est choisi
+// automatiquement, sans filtre.
+function selectRoussel() {
+  identity.value = 'roussel'
+  backgroundFilter.value = 'none'
+  backgroundId.value = ROUSSEL_BACKGROUND
+}
+
 onMounted(async () => {
   await Promise.all([
     loadFonts(),
@@ -596,7 +616,12 @@ async function download() {
       logo: logoImage.value,
       logo2: logo2Image.value,
     },
-    { showGuides: false, plainBackground: plainBackground.value },
+    {
+      showGuides: false,
+      plainBackground: plainBackground.value,
+      backgroundAlign: rousselBackground.value ? 'bottom' : 'center',
+      backgroundFill: ROUSSEL_BACKGROUND_FILL,
+    },
   )
 
   exportCanvas.toBlob((blob) => {
@@ -813,7 +838,7 @@ async function download() {
           <summary>
             <span>Format &amp; signature</span>
             <span class="group-value">
-              {{ format }} · {{ identity === 'pcf' ? 'PCF' : 'Carto' }}
+              {{ format }} · {{ identityLabel }}
             </span>
           </summary>
           <div class="group-body">
@@ -862,6 +887,19 @@ async function download() {
                   />
                   Cartographe encarté
                 </label>
+                <label
+                  class="radio"
+                  :class="{ active: identity === 'roussel' }"
+                  @click="selectRoussel"
+                >
+                  <input
+                    v-model="identity"
+                    type="radio"
+                    name="identity"
+                    value="roussel"
+                  />
+                  Roussel 2027
+                </label>
               </div>
             </div>
 
@@ -869,7 +907,9 @@ async function download() {
               {{
                 identity === 'cartographe'
                   ? 'Signature intégrée · Cartographe encarté'
-                  : 'Email intégré · section.briesenart@seineetmarne.pcf.fr'
+                  : identity === 'roussel'
+                    ? 'Visuel Roussel 2027 · sans filtre'
+                    : 'Email intégré · section.briesenart@seineetmarne.pcf.fr'
               }}
             </p>
           </div>

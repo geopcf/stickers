@@ -25,6 +25,11 @@ interface PlainSource {
 // par l'application sont optimisées dans `public/backgrounds`.
 const SOURCES: BackgroundSource[] = [
   {
+    id: 'roussel-2027',
+    label: 'Roussel 2027',
+    file: 'roussel2027',
+  },
+  {
     id: 'vivre',
     label: 'Vivre',
     file: 'vivre',
@@ -398,7 +403,13 @@ export const BACKGROUNDS: BackgroundOption[] = [
   ...AI_SOURCES.map((source) => photoBackground(source, true)),
 ]
 
-export const DEFAULT_BACKGROUND = BACKGROUNDS[0].id
+export const DEFAULT_BACKGROUND = 'vivre'
+
+/** Fond associé à la signature « Roussel 2027 ». */
+export const ROUSSEL_BACKGROUND = 'roussel-2027'
+
+/** Beige du visuel Roussel 2027, utilisé pour compléter les formats plus hauts. */
+export const ROUSSEL_BACKGROUND_FILL = '#E4CEB4'
 
 export function getBackground(id: string) {
   return BACKGROUNDS.find((background) => background.id === id) ?? BACKGROUNDS[0]

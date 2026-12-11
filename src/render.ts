@@ -2,7 +2,7 @@ import { getFilteredImage, type FilterId, type PosterAccent } from './filters'
 
 export type Format = '1:1' | '4:5' | '9:16'
 /** Signature de bas de visuel : section PCF ou cartographe encarté. */
-export type Identity = 'pcf' | 'cartographe'
+export type Identity = 'pcf' | 'cartographe' | 'roussel'
 /** Alignement horizontal d'un texte dans la zone de contenu. */
 export type TextAlign = 'left' | 'center' | 'right'
 export type TextBackground =
@@ -117,6 +117,10 @@ export interface RenderOptions {
   showGuides?: boolean
   /** Fond uni : le voile sombre n'est posé que si un texte est nu. */
   plainBackground?: boolean
+  /** Aligne le fond en bas sur toute la largeur au lieu de le recadrer au centre. */
+  backgroundAlign?: 'center' | 'bottom'
+  /** Couleur de complément au-dessus d'un fond aligné en bas. */
+  backgroundFill?: string
 }
 
 export const DIMENSIONS: Record<Format, { width: number; height: number }> = {
@@ -356,6 +360,29 @@ function drawCover(
   )
 }
 
+/**
+ * Pose le visuel sur toute la largeur, collé en bas, et complète le haut avec
+ * une couleur unie quand le format est plus haut que l'image. Le bas du visuel
+ * (logos, signatures) reste ainsi toujours visible.
+ */
+function drawBottomAligned(
+  ctx: Ctx,
+  image: CanvasImageSource,
+  width: number,
+  height: number,
+  fill: string,
+) {
+  const source = naturalSize(image)
+  if (source.width <= 0 || source.height <= 0) return
+
+  ctx.fillStyle = fill
+  ctx.fillRect(0, 0, width, height)
+
+  const drawWidth = width
+  const drawHeight = source.height * (width / source.width)
+  ctx.drawImage(image, 0, height - drawHeight, drawWidth, drawHeight)
+}
+
 /** Voile sombre derrière les textes pour garantir leur lisibilité. */
 function drawScrim(
   ctx: Ctx,
@@ -542,8 +569,22 @@ export function renderDesign(
   // Visuel de fond choisi dans le menu, ou fond de secours. Le filtre est
   // appliqué à l'image seule, avant le voile et les textes ; l'intensité est
   // un simple mélange avec l'image d'origine.
+  const drawBackground = (image: CanvasImageSource) => {
+    if (options.backgroundAlign === 'bottom') {
+      drawBottomAligned(
+        ctx,
+        image,
+        width,
+        height,
+        options.backgroundFill ?? LIGHT,
+      )
+    } else {
+      drawCover(ctx, image, width, height)
+    }
+  }
+
   if (background && background.complete && background.naturalWidth > 0) {
-    drawCover(ctx, background, width, height)
+    drawBackground(background)
 
     const filterIntensity = clamp(design.filterIntensity, 0, 1)
     if (design.backgroundFilter !== 'none' && filterIntensity > 0.001) {
@@ -555,7 +596,7 @@ export function renderDesign(
       if (filtered) {
         ctx.save()
         ctx.globalAlpha = filterIntensity
-        drawCover(ctx, filtered, width, height)
+        drawBackground(filtered)
         ctx.restore()
       }
     }
@@ -1060,56 +1101,61 @@ export function renderDesign(
   }
 
   // Signature en bas du visuel : logo de la section + email, ou
-  // emblème blanc + nom « Cartographe encarté ».
-  const cartographeMode = design.identity === 'cartographe'
-  const footerY = height - 46
-  const footerText = cartographeMode ? CARTOGRAPHE_CAPTION : EMAIL
-  const logoRatio =
-    logo && logo.naturalWidth > 0
-      ? logo.naturalHeight / logo.naturalWidth
-      : LOGO_RATIO_FALLBACK
-  // En mode cartographe, l'emblème garde la même hauteur que le logo PCF.
-  const mark = cartographeMode ? logo2 : logo
-  const markRatio =
-    mark && mark.naturalWidth > 0
-      ? mark.naturalHeight / mark.naturalWidth
-      : logoRatio
-  const markHeight = cartographeMode
-    ? LOGO_WIDTH * logoRatio
-    : LOGO_WIDTH * markRatio
-  const markWidth = markRatio > 0 ? markHeight / markRatio : LOGO_WIDTH
-  // L'emblème cartographe est posé un peu plus bas, plus près du nom.
-  const markOffset = cartographeMode ? 12 : 0
-  const markTop = mark
-    ? footerY - FOOTER_SIZE / 2 - 26 - markHeight + markOffset
-    : footerY - FOOTER_SIZE / 2 - 16
-  const fadeTop = Math.max(0, markTop - 80)
+  // emblème blanc + nom « Cartographe encarté ». Le visuel Roussel 2027
+  // intègre déjà sa signature : on ne superpose alors rien.
+  const rousselMode = design.identity === 'roussel'
 
-  const bottomFade = ctx.createLinearGradient(0, fadeTop, 0, height)
-  bottomFade.addColorStop(0, 'rgba(11, 11, 11, 0)')
-  bottomFade.addColorStop(1, 'rgba(11, 11, 11, 0.55)')
-  ctx.fillStyle = bottomFade
-  ctx.fillRect(0, fadeTop, width, height - fadeTop)
+  if (!rousselMode) {
+    const cartographeMode = design.identity === 'cartographe'
+    const footerY = height - 46
+    const footerText = cartographeMode ? CARTOGRAPHE_CAPTION : EMAIL
+    const logoRatio =
+      logo && logo.naturalWidth > 0
+        ? logo.naturalHeight / logo.naturalWidth
+        : LOGO_RATIO_FALLBACK
+    // En mode cartographe, l'emblème garde la même hauteur que le logo PCF.
+    const mark = cartographeMode ? logo2 : logo
+    const markRatio =
+      mark && mark.naturalWidth > 0
+        ? mark.naturalHeight / mark.naturalWidth
+        : logoRatio
+    const markHeight = cartographeMode
+      ? LOGO_WIDTH * logoRatio
+      : LOGO_WIDTH * markRatio
+    const markWidth = markRatio > 0 ? markHeight / markRatio : LOGO_WIDTH
+    // L'emblème cartographe est posé un peu plus bas, plus près du nom.
+    const markOffset = cartographeMode ? 12 : 0
+    const markTop = mark
+      ? footerY - FOOTER_SIZE / 2 - 26 - markHeight + markOffset
+      : footerY - FOOTER_SIZE / 2 - 16
+    const fadeTop = Math.max(0, markTop - 80)
 
-  if (mark && mark.complete && mark.naturalWidth > 0) {
-    const markLeft = (width - markWidth) / 2
+    const bottomFade = ctx.createLinearGradient(0, fadeTop, 0, height)
+    bottomFade.addColorStop(0, 'rgba(11, 11, 11, 0)')
+    bottomFade.addColorStop(1, 'rgba(11, 11, 11, 0.55)')
+    ctx.fillStyle = bottomFade
+    ctx.fillRect(0, fadeTop, width, height - fadeTop)
+
+    if (mark && mark.complete && mark.naturalWidth > 0) {
+      const markLeft = (width - markWidth) / 2
+      ctx.save()
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
+      ctx.shadowBlur = 18
+      ctx.shadowOffsetY = 4
+      ctx.drawImage(mark, markLeft, markTop, markWidth, markHeight)
+      ctx.restore()
+    }
+
+    setFont(ctx, FOOTER_SIZE, 500, UI_FAMILY, 0.01)
     ctx.save()
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)'
-    ctx.shadowBlur = 18
-    ctx.shadowOffsetY = 4
-    ctx.drawImage(mark, markLeft, markTop, markWidth, markHeight)
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
+    ctx.shadowBlur = 10
+    ctx.fillStyle = LIGHT
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(footerText, width / 2, footerY)
     ctx.restore()
   }
-
-  setFont(ctx, FOOTER_SIZE, 500, UI_FAMILY, 0.01)
-  ctx.save()
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.8)'
-  ctx.shadowBlur = 10
-  ctx.fillStyle = LIGHT
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(footerText, width / 2, footerY)
-  ctx.restore()
 
   // Repères d'édition (jamais exportés).
   if (options.showGuides && options.selected) {
