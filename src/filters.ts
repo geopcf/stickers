@@ -735,7 +735,7 @@ export function renderFilteredImage(
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return null
 
   drawCover(ctx, image, source, width, height)
@@ -791,7 +791,13 @@ export function renderFilteredImage(
   return canvas
 }
 
-const MAX_CACHE_PER_IMAGE = 8
+/** Budget mémoire par image : somme des pixels des canvases filtrés en cache. */
+const MAX_CACHE_PIXELS_PER_IMAGE = 12_000_000
+
+interface CachedFilter {
+  canvas: HTMLCanvasElement
+  pixels: number
+}
 
 /** Clé de cache : la sérigraphie et les textures dépendent de leurs réglages. */
 function cacheKey(
@@ -808,18 +814,29 @@ function cacheKey(
   return filter
 }
 
-/** Cache des filtres pleine résolution, par image et par réglage (LRU simple). */
-const cache = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>()
+/** Cache des filtres par image, par réglage et par résolution (LRU). */
+const cache = new WeakMap<HTMLImageElement, Map<string, CachedFilter>>()
 
+/**
+ * Rend l'image filtrée, éventuellement réduite pour ne pas dépasser
+ * `maxWidth` px de large (le ratio de la source est conservé). Sans borne,
+ * la pleine résolution de l'image est utilisée.
+ */
 export function getFilteredImage(
   image: HTMLImageElement,
   filter: FilterId,
   poster: PosterOptions = DEFAULT_POSTER_OPTIONS,
   effect: number = DEFAULT_FILTER_EFFECT,
+  maxWidth?: number,
 ): HTMLCanvasElement | null {
   if (filter === 'none') return null
   const source = sourceSize(image)
   if (source.width <= 0 || source.height <= 0) return null
+
+  const scale =
+    maxWidth && maxWidth > 0 ? Math.min(1, maxWidth / source.width) : 1
+  const width = Math.max(1, Math.round(source.width * scale))
+  const height = Math.max(1, Math.round(source.height * scale))
 
   let entries = cache.get(image)
   if (!entries) {
@@ -827,27 +844,34 @@ export function getFilteredImage(
     cache.set(image, entries)
   }
 
-  const key = cacheKey(filter, poster, effect)
+  const key = `${cacheKey(filter, poster, effect)}@${width}x${height}`
   const cached = entries.get(key)
   if (cached) {
     entries.delete(key)
     entries.set(key, cached)
-    return cached
+    return cached.canvas
   }
 
   const rendered = renderFilteredImage(
     image,
     filter,
-    source.width,
-    source.height,
+    width,
+    height,
     poster,
     effect,
   )
   if (!rendered) return null
-  entries.set(key, rendered)
-  if (entries.size > MAX_CACHE_PER_IMAGE) {
-    const oldest = entries.keys().next().value
-    if (oldest) entries.delete(oldest)
+  const pixels = width * height
+  entries.set(key, { canvas: rendered, pixels })
+  let totalPixels = 0
+  for (const entry of entries.values()) totalPixels += entry.pixels
+  while (totalPixels > MAX_CACHE_PIXELS_PER_IMAGE && entries.size > 1) {
+    const oldestKey = entries.keys().next().value
+    if (oldestKey === undefined) break
+    const oldest = entries.get(oldestKey)
+    if (!oldest) break
+    entries.delete(oldestKey)
+    totalPixels -= oldest.pixels
   }
   return rendered
 }

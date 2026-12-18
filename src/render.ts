@@ -505,8 +505,30 @@ function drawScrim(
 }
 
 /**
+ * Coupe un mot plus large que `maxWidth` en tronçons qui tiennent sur une
+ * ligne. Un caractère est toujours conservé par tronçon pour éviter toute
+ * boucle infinie si même un seul caractère dépasse la largeur.
+ */
+function breakWord(ctx: Ctx, word: string, maxWidth: number): string[] {
+  const chunks: string[] = []
+  let current = ''
+  for (const char of word) {
+    const candidate = current + char
+    if (current && ctx.measureText(candidate).width > maxWidth) {
+      chunks.push(current)
+      current = char
+    } else {
+      current = candidate
+    }
+  }
+  if (current) chunks.push(current)
+  return chunks
+}
+
+/**
  * Découpe le texte en lignes : les retours à la ligne saisis sont conservés,
- * puis chaque paragraphe est replié sur la largeur disponible.
+ * puis chaque paragraphe est replié sur la largeur disponible. Les mots plus
+ * larges qu'une ligne sont coupés caractère par caractère.
  */
 function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
   const lines: string[] = []
@@ -519,17 +541,30 @@ function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
       continue
     }
 
-    let current = words[0]
-    for (let i = 1; i < words.length; i += 1) {
-      const candidate = `${current} ${words[i]}`
-      if (ctx.measureText(candidate).width <= maxWidth) {
-        current = candidate
-      } else {
+    let current = ''
+    for (const word of words) {
+      if (current) {
+        const candidate = `${current} ${word}`
+        if (ctx.measureText(candidate).width <= maxWidth) {
+          current = candidate
+          continue
+        }
         lines.push(current)
-        current = words[i]
+        current = ''
       }
+
+      if (ctx.measureText(word).width <= maxWidth) {
+        current = word
+        continue
+      }
+
+      // Mot plus large que la ligne : on le coupe caractère par caractère.
+      const chunks = breakWord(ctx, word, maxWidth)
+      const last = chunks.pop() ?? ''
+      lines.push(...chunks)
+      current = last
     }
-    lines.push(current)
+    if (current) lines.push(current)
   }
 
   return lines
@@ -726,6 +761,17 @@ export function renderDesign(
 
     const filterIntensity = clamp(design.filterIntensity, 0, 1)
     if (design.backgroundFilter !== 'none' && filterIntensity > 0.001) {
+      // Résolution utile du filtre : on ne calcule pas plus de pixels que ce
+      // que la sortie (aperçu ou export) peut afficher, tout en conservant le
+      // ratio de l'image source pour ne pas fausser le recadrage.
+      const targetWidth = width * ratio
+      const targetHeight = height * ratio
+      const sourceRatio = background.naturalWidth / background.naturalHeight
+      const neededWidth =
+        options.backgroundAlign === 'bottom'
+          ? targetWidth
+          : Math.max(targetWidth, targetHeight * sourceRatio)
+      const filterMaxWidth = Math.min(background.naturalWidth, neededWidth)
       const filtered = getFilteredImage(
         background,
         design.backgroundFilter,
@@ -735,6 +781,7 @@ export function renderDesign(
           density: design.posterDensity,
         },
         design.filterEffect,
+        filterMaxWidth,
       )
       if (filtered) {
         ctx.save()

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   BACKGROUNDS,
   DEFAULT_BACKGROUND,
@@ -442,37 +442,147 @@ async function loadFonts() {
 
 const backgroundCache = new Map<string, HTMLImageElement>()
 let backgroundRequest = 0
-let previewRequest = 0
+let customRequest = 0
 const PREVIEW_SIZE = { width: 240, height: 300 }
+const PREVIEW_DEBOUNCE = 140
+const ALL_FILTER_IDS = FILTER_OPTIONS.map((option) => option.value)
+const EFFECT_FILTER_IDS = Object.keys(FILTER_EFFECTS) as FilterId[]
+
+// Les aperçus ne sont calculés qu'à l'ouverture du panneau « Filtres », puis
+// seuls ceux qui dépendent du réglage modifié sont recalculés (avec un léger
+// debounce pour ne pas saturer le thread principal pendant le glisser).
+const backgroundPanelOpen = ref(false)
+const filterPanelOpen = ref(false)
+const pendingPreviews = new Set<FilterId>()
+let pendingPreviewReset = false
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewRunning = false
+let previewRunQueued = false
+let disposed = false
+
+function schedulePreviewRun(delay: number) {
+  if (previewTimer !== undefined) clearTimeout(previewTimer)
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined
+    void runPreviewQueue()
+  }, delay)
+}
+
+function requestAllPreviews() {
+  filterPreviews.value = {}
+  pendingPreviews.clear()
+  pendingPreviewReset = true
+  for (const id of ALL_FILTER_IDS) pendingPreviews.add(id)
+  if (filterPanelOpen.value) schedulePreviewRun(0)
+}
+
+function requestFilterPreviews(ids: FilterId[]) {
+  if (!filterPanelOpen.value) return
+  for (const id of ids) pendingPreviews.add(id)
+  schedulePreviewRun(PREVIEW_DEBOUNCE)
+}
 
 /**
- * Aperçus des filtres à partir du fond courant. Le calcul est fait en petites
- * dimensions et cédé au navigateur entre deux filtres pour ne pas figer l'UI.
+ * Calcule les aperçus en petites dimensions et cède la main entre deux
+ * filtres pour ne pas figer l'interface. Une exécution n'est lancée que par
+ * `schedulePreviewRun` afin que le debounce reste effectif pendant un glisser.
  */
-async function buildFilterPreviews() {
-  const image = backgroundImage.value
-  const request = ++previewRequest
-  filterPreviews.value = {}
-  if (!image) return
+async function runPreviewQueue() {
+  if (disposed) return
+  if (previewRunning) {
+    previewRunQueued = true
+    return
+  }
+  previewRunning = true
+  try {
+    do {
+      previewRunQueued = false
+      if (!filterPanelOpen.value) break
 
-  const previews: Partial<Record<FilterId, string>> = {}
-  for (const option of FILTER_OPTIONS) {
-    const canvas = renderFilteredImage(
-      image,
-      option.value,
-      PREVIEW_SIZE.width,
-      PREVIEW_SIZE.height,
-      { accent: posterAccent.value, levels: posterLevels.value, density: posterDensity.value },
-      filterEffect.value,
-    )
-    if (request !== previewRequest) return
-    if (canvas) {
-      previews[option.value] = canvas.toDataURL('image/jpeg', 0.82)
-      filterPreviews.value = { ...previews }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0))
+      if (pendingPreviewReset) {
+        filterPreviews.value = {}
+        pendingPreviewReset = false
+        pendingPreviews.clear()
+        for (const id of ALL_FILTER_IDS) pendingPreviews.add(id)
+      }
+      if (pendingPreviews.size === 0) break
+
+      const ids = [...pendingPreviews]
+      pendingPreviews.clear()
+      const image = backgroundImage.value
+      if (!image) break
+
+      const poster = {
+        accent: posterAccent.value,
+        levels: posterLevels.value,
+        density: posterDensity.value,
+      }
+      const effect = filterEffect.value
+      const previews: Partial<Record<FilterId, string>> = {
+        ...filterPreviews.value,
+      }
+
+      for (let index = 0; index < ids.length; index += 1) {
+        if (!filterPanelOpen.value || disposed) return
+        // Le fond a changé pendant le calcul : on abandonne ce lot et le
+        // prochain passage reconstruira tout avec la nouvelle image.
+        if (backgroundImage.value !== image) {
+          for (const rest of ids.slice(index)) pendingPreviews.add(rest)
+          pendingPreviewReset = true
+          break
+        }
+        const id = ids[index]
+        const canvas = renderFilteredImage(
+          image,
+          id,
+          PREVIEW_SIZE.width,
+          PREVIEW_SIZE.height,
+          poster,
+          effect,
+        )
+        if (backgroundImage.value !== image) {
+          for (const rest of ids.slice(index)) pendingPreviews.add(rest)
+          pendingPreviewReset = true
+          break
+        }
+        if (canvas) {
+          previews[id] = canvas.toDataURL('image/jpeg', 0.82)
+          filterPreviews.value = { ...previews }
+        }
+        if (ids.length > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+      }
+    } while (previewRunQueued && filterPanelOpen.value && !disposed)
+  } finally {
+    previewRunning = false
   }
 }
+
+function onBackgroundPanelToggle(event: Event) {
+  backgroundPanelOpen.value = (event.currentTarget as HTMLDetailsElement).open
+}
+
+function onFilterPanelToggle(event: Event) {
+  filterPanelOpen.value = (event.currentTarget as HTMLDetailsElement).open
+  if (filterPanelOpen.value) {
+    requestAllPreviews()
+  } else {
+    if (previewTimer !== undefined) {
+      clearTimeout(previewTimer)
+      previewTimer = undefined
+    }
+    pendingPreviews.clear()
+    pendingPreviewReset = false
+  }
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  if (previewTimer !== undefined) clearTimeout(previewTimer)
+  pendingPreviews.clear()
+  if (customBackground.value) URL.revokeObjectURL(customBackground.value.src)
+})
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement | null>((resolve) => {
@@ -511,7 +621,13 @@ async function loadMarks() {
 }
 
 watch(backgroundId, (id) => {
+  // Le dernier choix de l'utilisateur prime : un import d'image personnalisée
+  // encore en cours est annulé s'il change de fond entre-temps.
+  customRequest += 1
   if (id === 'custom') {
+    // Invalide toute requête de fond encore en vol : elle ne doit pas
+    // écraser le fond personnalisé à son arrivée.
+    backgroundRequest += 1
     backgroundImage.value = customBackground.value?.image ?? null
     scheduleDraw()
     return
@@ -520,12 +636,16 @@ watch(backgroundId, (id) => {
 })
 
 watch(backgroundImage, () => {
-  void buildFilterPreviews()
+  requestAllPreviews()
 })
 
-// Les réglages de la sérigraphie et des textures changent leurs aperçus.
-watch([posterAccent, posterLevels, posterDensity, filterEffect], () => {
-  void buildFilterPreviews()
+// Les réglages de la sérigraphie et des textures ne rafraîchissent que les
+// aperçus concernés.
+watch([posterAccent, posterLevels, posterDensity], () => {
+  requestFilterPreviews(['poster'])
+})
+watch(filterEffect, () => {
+  requestFilterPreviews(EFFECT_FILTER_IDS)
 })
 
 // Si on masque les visuels IA alors qu'un d'eux est sélectionné, on revient
@@ -544,18 +664,20 @@ async function onBackgroundFile(event: Event) {
   input.value = ''
   if (!file) return
 
-  if (customBackground.value) URL.revokeObjectURL(customBackground.value.src)
+  const request = ++customRequest
   const src = URL.createObjectURL(file)
   const image = await loadImage(src)
-  if (!image) {
+  if (!image || request !== customRequest) {
     URL.revokeObjectURL(src)
     return
   }
 
+  const previous = customBackground.value
   customBackground.value = { label: file.name, src, image }
   backgroundId.value = 'custom'
   backgroundImage.value = image
   scheduleDraw()
+  if (previous) URL.revokeObjectURL(previous.src)
 }
 
 onMounted(async () => {
@@ -800,7 +922,7 @@ function onPointerMove(event: PointerEvent) {
     return
   }
 
-  const margin = 8
+  const margin = SAFE_MARGIN
   const minX = margin + state.boxWidth / 2
   const maxX = canvas.width - margin - state.boxWidth / 2
   const minY = margin + state.boxHeight / 2
@@ -818,7 +940,10 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp(event: PointerEvent) {
   if (dragging.value?.pointerId !== event.pointerId) return
-  canvasRef.value?.releasePointerCapture(event.pointerId)
+  const canvas = canvasRef.value
+  if (canvas?.hasPointerCapture(event.pointerId)) {
+    canvas.releasePointerCapture(event.pointerId)
+  }
   dragging.value = null
 
   // Met à jour le curseur selon la position finale, sans attendre un mouvement.
@@ -1207,12 +1332,12 @@ async function download() {
           </div>
         </details>
 
-        <details class="group">
+        <details class="group" @toggle="onBackgroundPanelToggle">
           <summary>
             <span>Fond</span>
             <span class="group-value">{{ backgroundLabel }}</span>
           </summary>
-          <div class="group-body">
+          <div v-if="backgroundPanelOpen" class="group-body">
             <div class="background-grid" role="group" aria-label="Choix du fond">
               <button
                 v-for="background in visibleBackgrounds"
@@ -1273,12 +1398,12 @@ async function download() {
           </div>
         </details>
 
-        <details class="group">
+        <details class="group" @toggle="onFilterPanelToggle">
           <summary>
             <span>Filtres</span>
             <span class="group-value">{{ filterLabel }}</span>
           </summary>
-          <div class="group-body">
+          <div v-if="filterPanelOpen" class="group-body">
             <div class="filter-grid" role="group" aria-label="Filtre du fond">
               <button
                 v-for="option in FILTER_OPTIONS"

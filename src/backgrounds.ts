@@ -309,7 +309,7 @@ function textureDataUrl(color: string, width: number, height: number) {
   canvas.width = width
   canvas.height = height
 
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return color
 
   const lum = luminance(color)
@@ -320,25 +320,39 @@ function textureDataUrl(color: string, width: number, height: number) {
   ctx.fillRect(0, 0, width, height)
 
   // Taches claires et sombres, comme les fibres d'une feuille de papier.
-  const spots = Math.round((width * height) / 20000)
-  for (let i = 0; i < spots; i += 1) {
-    const x = Math.random() * width
-    const y = Math.random() * height
-    const radius = (0.15 + Math.random() * 0.45) * Math.max(width, height)
-    const isLight = Math.random() > 0.15
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-    gradient.addColorStop(
-      0,
-      isLight
-        ? `rgba(255, 255, 255, ${(0.012 + 0.023 * white).toFixed(3)})`
-        : 'rgba(0, 0, 0, 0.012)',
-    )
-    gradient.addColorStop(
-      1,
-      isLight ? 'rgba(255, 255, 255, 0)' : 'rgba(0, 0, 0, 0)',
-    )
-    ctx.fillStyle = gradient
-    ctx.fillRect(0, 0, width, height)
+  // Elles sont dessinées à mi-résolution puis agrandies : ce sont des
+  // dégradés doux, le rendu reste identique et le calcul bien plus léger.
+  const spotCanvas = document.createElement('canvas')
+  const spotWidth = Math.max(1, Math.round(width / 2))
+  const spotHeight = Math.max(1, Math.round(height / 2))
+  spotCanvas.width = spotWidth
+  spotCanvas.height = spotHeight
+  const spotCtx = spotCanvas.getContext('2d')
+  if (spotCtx) {
+    const spots = Math.round((width * height) / 20000)
+    for (let i = 0; i < spots; i += 1) {
+      const x = Math.random() * spotWidth
+      const y = Math.random() * spotHeight
+      const radius =
+        (0.15 + Math.random() * 0.45) * Math.max(spotWidth, spotHeight)
+      const isLight = Math.random() > 0.15
+      const gradient = spotCtx.createRadialGradient(x, y, 0, x, y, radius)
+      gradient.addColorStop(
+        0,
+        isLight
+          ? `rgba(255, 255, 255, ${(0.012 + 0.023 * white).toFixed(3)})`
+          : 'rgba(0, 0, 0, 0.012)',
+      )
+      gradient.addColorStop(
+        1,
+        isLight ? 'rgba(255, 255, 255, 0)' : 'rgba(0, 0, 0, 0)',
+      )
+      spotCtx.fillStyle = gradient
+      // Le dégradé est transparent au-delà de son rayon : on limite le
+      // remplissage à sa boîte englobante.
+      spotCtx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+    }
+    ctx.drawImage(spotCanvas, 0, 0, width, height)
   }
 
   // Grain fin.
@@ -380,7 +394,7 @@ function textureDataUrl(color: string, width: number, height: number) {
 }
 
 const TEXTURE_SIZE = { width: 1080, height: 1350 }
-const THUMB_SIZE = { width: 216, height: 270 }
+const THUMB_SIZE = { width: 120, height: 150 }
 
 /**
  * Fond uni : les images texturées sont générées à la demande puis mises en
